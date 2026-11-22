@@ -4,6 +4,7 @@ En PC de desarrollo:
     git commit -m "Descripcion"
     git push
 
-En Raspberry PI:
+En Raspberry Pi:
     git pull
-    docker compose up --build -d
+    # Inicia Mosquitto, el backend .NET y serial-service como procesos del host.
+    # Consulta README.md para los comandos de instalacion y arranque.

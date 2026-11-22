@@ -7,7 +7,7 @@ __pycache__/
 *.pyc
 .venv/
 
-# Docker
+# Logs
 *.log
 
 # VS Code

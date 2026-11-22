@@ -76,10 +76,10 @@ DATOS Y PRUEBA DE COMUNICACIONES
 - Abre /comunicaciones.html para comprobar MQTT, el estado del puente serie y
   el flujo recibido. El boton de prueba comprueba el gateway y los nodos
   registrados sin cambiar estados de reles.
-- En Raspberry Pi con Docker, configura SERIAL_DEVICE (por ejemplo
-  /dev/ttyACM0) y SERIAL_BAUDRATE=115200 en .env; despues recrea el servicio
-  serial-service. El mapeo de dispositivos Docker no se puede cambiar en
-  caliente desde el navegador.
+- Ejecuta el backend y serial-service directamente en el host. Configura
+  SERIAL_PORT (por ejemplo /dev/ttyACM0 o COM4) y SERIAL_BAUDRATE=115200 antes
+  de iniciar serial-service. En Linux, concede al usuario acceso al puerto
+  serie (normalmente mediante el grupo dialout).
 
 PRUEBA ANTES DE RIEGO REAL
 - Usa una fuente apropiada y deja las valvulas/cargas desconectadas.

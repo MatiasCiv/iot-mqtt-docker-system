@@ -1,6 +1,6 @@
 # Backend: arquitectura por dominios
 
-El backend está organizado como un monolito modular orientado a DDD. Los proyectos siguen compilándose como un único ensamblado para conservar el despliegue actual de Docker; las carpetas y contratos separan las responsabilidades y permiten extraer proyectos por capa más adelante.
+El backend está organizado como un monolito modular orientado a DDD. Se ejecuta directamente en el host, tanto en Windows como en Linux.
 
 ```text
 Api/
@@ -36,15 +36,24 @@ La configuración de la aplicación distingue el modo operativo (`AUTO`/`MANUAL`
 
 ## Ejecución nativa en Windows y Linux
 
-Requisitos: .NET 8 SDK, Python 3.11 y Mosquitto instalado. Abre tres terminales desde la raíz del repositorio.
+Requisitos: .NET 8 SDK, Python 3 y Mosquitto instalado. Abre tres terminales desde la raíz del repositorio.
 
-1. Inicia un broker MQTT local. La configuración nativa solo escucha en `127.0.0.1`:
+1. Comprueba que Mosquitto esté activo en el host. Si está instalado como
+   servicio, no inicies una segunda instancia:
 
    ```powershell
-   mosquitto -c .\mosquitto\mosquitto.native.conf
+   Get-Service mosquitto
    ```
 
-   En Linux, usa `mosquitto -c ./mosquitto/mosquitto.native.conf`.
+   Si no está activo, inicia el broker con la configuración del proyecto, que
+   solo escucha en `127.0.0.1:1883`:
+
+   ```powershell
+   & "C:\Program Files\Mosquitto\mosquitto.exe" -c .\mosquitto\mosquitto.native.conf
+   ```
+
+   En Linux, comprueba `systemctl is-active mosquitto`; si no está activo, usa
+   `mosquitto -c ./mosquitto/mosquitto.native.conf`.
 
 2. Ejecuta el backend:
 
@@ -61,14 +70,12 @@ Requisitos: .NET 8 SDK, Python 3.11 y Mosquitto instalado. Abre tres terminales 
    **Windows (PowerShell):**
 
    ```powershell
-   cd serial-service
-   py -3.11 -m venv .venv
-   .\.venv\Scripts\Activate.ps1
-   python -m pip install -r requirements.txt
+   py -3 -m venv .\serial-service\.venv
+   & .\serial-service\.venv\Scripts\python.exe -m pip install -r .\serial-service\requirements.txt
    $env:SERIAL_PORT = "COM3"
    $env:SERIAL_BAUDRATE = "115200"
    $env:MQTT_BROKER = "127.0.0.1"
-   python -u main.py
+   & .\serial-service\.venv\Scripts\python.exe -u .\serial-service\main.py
    ```
 
    Cambia `COM3` por el puerto COM del Mega.
@@ -77,13 +84,13 @@ Requisitos: .NET 8 SDK, Python 3.11 y Mosquitto instalado. Abre tres terminales 
 
    ```bash
    cd serial-service
-   python3.11 -m venv .venv
+   python3 -m venv .venv
    source .venv/bin/activate
    python -m pip install -r requirements.txt
    SERIAL_PORT=/dev/ttyACM0 SERIAL_BAUDRATE=115200 MQTT_BROKER=127.0.0.1 python -u main.py
    ```
 
-   Cambia `/dev/ttyACM0` por el puerto USB serie asignado al Mega (puede ser `/dev/ttyUSB0`, según el adaptador USB-serie). El usuario necesita permisos para abrir ese dispositivo. Sin el Mega conectado, puedes ejecutar el broker y el backend; no habrá lecturas nuevas ni riego automático.
+   Cambia `/dev/ttyACM0` por el puerto USB serie asignado al Mega (puede ser `/dev/ttyUSB0`, según el adaptador USB-serie). En Raspberry Pi, usa `sudo usermod -aG dialout $USER` y vuelve a iniciar sesión para conceder acceso al puerto. Sin el Mega conectado, puedes ejecutar el broker y el backend; no habrá lecturas nuevas ni riego automático.
 
 ### Simular lecturas sin Arduino
 
@@ -108,15 +115,7 @@ Para comprobar el ciclo con ese simulador, configura `SERIAL_BAUDRATE=9600` porq
 
 Los sketches definitivos están en `firmware/mega_gateway/mega_gateway.ino` y `firmware/nano_node/nano_node.ino`. El Mega conecta USB serie a 115200 y RS-485 a 9600. Cada Nano publica seis canales analogicos de humedad y administra diez canales de rele; el escaneo Modbus admite hasta 32 nodos activos. La salida de reles está deshabilitada por defecto hasta verificar la polaridad del modulo.
 
-La pantalla `http://localhost:5000/comunicaciones.html` muestra el estado del broker, el ultimo puerto serie comunicado por `serial-service` y los eventos recientes. Su boton de prueba comprueba el gateway y los Nanos registrados sin cambiar estados de reles. En Raspberry Pi, configura el dispositivo accesible por el contenedor en `.env`, por ejemplo `SERIAL_DEVICE=/dev/ttyACM0`, y recrea el servicio serie después de cambiarlo:
-
-```bash
-docker compose up -d --force-recreate serial-service
-```
-
-Docker mapea el dispositivo configurado al iniciar el contenedor; la pantalla informa su estado pero no puede cambiar en caliente el mapeo de dispositivos del host.
-
-Docker Compose conserva sus valores propios (`mqtt` y `/app/data/readings.db`). Para el servicio serie, configura `SERIAL_DEVICE` en el entorno o en un archivo `.env`; `SERIAL_BAUDRATE` predeterminado para el firmware definitivo es 115200.
+La pantalla `http://localhost:5000/comunicaciones.html` muestra el estado del broker, el último puerto serie comunicado por `serial-service` y los eventos recientes. Su botón de prueba comprueba el gateway y los Nanos registrados sin cambiar estados de relés. El puente serie se ejecuta en el host que tiene conectado el Mega. Configura `SERIAL_PORT` (por ejemplo, `COM4` en Windows o `/dev/serial/by-id/...` en Linux) y `SERIAL_BAUDRATE=115200` antes de iniciarlo. La página es de diagnóstico; todavía no permite seleccionar ni abrir el puerto.
 
 ## Validación
 

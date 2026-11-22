@@ -45,7 +45,7 @@
                 <p id="bridgeError" class="bad"></p>
             </div>
         </div>
-        <p class="muted">En Raspberry Pi, el dispositivo se configura con <code>SERIAL_DEVICE</code> en el entorno de Docker. Tras cambiarlo, recrea el servicio serie.</p>
+        <p class="muted">El puente serie se ejecuta en este equipo. Configura <code>SERIAL_PORT</code> y <code>SERIAL_BAUDRATE</code> antes de iniciarlo; en Linux, el usuario necesita permiso para abrir el dispositivo.</p>
         <button id="testButton" onclick="probarComunicacion()">Probar gateway y nodos</button>
         <p id="testResult" role="status"></p>
     </section>
