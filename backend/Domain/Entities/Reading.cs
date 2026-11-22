@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
-namespace WebApplication1.Models;
+
+namespace WebApplication1.Domain.Entities;
 
 public class Reading
 {
@@ -16,4 +17,3 @@ public class Reading
 
     public DateTime Timestamp { get; set; } = DateTime.UtcNow;
 }
-

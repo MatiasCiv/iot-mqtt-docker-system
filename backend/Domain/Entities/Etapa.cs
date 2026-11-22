@@ -1,4 +1,4 @@
-namespace WebApplication1.Models;
+namespace WebApplication1.Domain.Entities;
 
 public class Etapa
 {

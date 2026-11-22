@@ -4,22 +4,21 @@
 
 IoT agricultural irrigation automation system deployed on Raspberry Pi. Three Docker services orchestrated via `docker-compose.yml`.
 
-**Architecture:** Arduino (sensor/relay) <--BLE/Serial--> ble-service (Python) <--MQTT--> backend (.NET 8) <--SQLite--> readings.db. Static HTML frontend served by backend.
+**Architecture:** Arduino (sensors/relays) <--RS-485 serial--> serial-service (Python) <--MQTT--> backend (.NET 8) <--SQLite--> readings.db. Static HTML frontend served by backend.
 
 ## Services
 
 | Service | Tech | Port | Notes |
 |---|---|---|---|
-| `mqtt` | Eclipse Mosquitto 2.0 | 1883 (TCP), 9001 (WS) | Anonymous access enabled |
-| `ble-service` | Python 3.11 + Bleak + paho-mqtt | — | Runs privileged (needs `/dev/rfcomm0` and D-Bus) |
+| `mqtt` | Eclipse Mosquitto 2.0 | 1883 (TCP) | Anonymous access enabled on the local broker |
+| `serial-service` | Python 3.11 + paho-mqtt + pyserial | — | RS-485 adapter on a configurable serial port |
 | `backend` | .NET 8 (C#) + EF Core SQLite | 5000 | Serves API + static HTML from `wwwroot/` |
 
 ## MQTT Topics
 
-- `ble/readings` — sensor data (temp/humidity) from Arduino
-- `ble/status` — relay states + connection status
-- `ble/commands` — relay ON/OFF commands sent to Arduino
-- `ble/diagnostico` — passive BLE scan results (ESP32 etc.)
+- `rs485/readings` — sensor data (temperature/humidity) from Arduino
+- `rs485/status` — relay states + serial connection status
+- `rs485/commands` — relay ON/OFF commands sent to Arduino
 
 ## Deploy (Production)
 
@@ -44,44 +43,46 @@ cd backend
 dotnet restore WebApplication1.csproj
 dotnet run
 ```
-Runs on `http://localhost:5000`. SQLite DB auto-created at `data/readings.db`. Kestrel listens on all interfaces port 5000.
+Runs on `http://localhost:5000`. SQLite DB auto-created at `../data/readings.db` (repository-level `data/`). MQTT defaults to `127.0.0.1:1883`; settings are configurable.
 
-### BLE Service (Python)
-Requires Bluetooth hardware (`/dev/rfcomm0` for HC-05 module). Run inside Docker — not practical locally without the Pi's Bluetooth stack.
+### Serial Service (Python)
+Requires an MQTT broker and an RS-485 serial adapter. Configure `SERIAL_PORT` (`COM3` on Windows, `/dev/ttyUSB0` on Linux) and `SERIAL_BAUDRATE` (default 9600).
 
 ```bash
-cd ble-service
+cd serial-service
 pip install -r requirements.txt
 python -u main.py
 ```
 
 ## Key Gotchas
 
-- **`ble-service` must run privileged** (`privileged: true` in compose) — it needs direct access to `/dev` and `/var/run/dbus` for Bluetooth.
+- **`serial-service` in Docker** maps only the configured RS-485 device through `SERIAL_DEVICE` (default `/dev/ttyUSB0`); privileged mode is not required.
 - **SQLite WAL mode** is set explicitly at startup (`PRAGMA journal_mode=WAL`).
-- **BleScanLogs FIFO**: Backend auto-prunes `BleScanLogs` table to max 1000 rows on insert (`Program.cs:126-138`).
 - **`AutomationService`** runs every 10s (`BackgroundService`), compares humidity to stage thresholds and sends relay commands via MQTT. Skips cultivos in `MANUAL` mode.
 - **Python CMD uses `["python", "-u", "main.py"]`** — the `-u` flag is critical for real-time Docker logs (unbuffered stdout).
-- **Backend `Program.cs` is a single-file minimal API** — no controllers, no startup class. All endpoints defined inline with `app.MapGet/MapPost/MapDelete`.
-- **MQTT broker hostname is `mqtt`** (Docker service name) — hardcoded in both backend and ble-service.
+- **RS-485 framing** is newline-delimited UTF-8 text; sensor messages are JSON, and relay commands are sent as JSON lines. The default serial settings are 9600 baud, 8N1.
+- **Backend architecture**: The .NET backend is a DDD-oriented modular monolith under `backend/Api`, `backend/Application`, `backend/Domain`, and `backend/Infrastructure`. `Program.cs` is the composition root; route definitions live in `Api/Endpoints`.
+- **MQTT broker host and port are configurable**: native defaults are `127.0.0.1:1883`; Docker Compose overrides the host to `mqtt`.
 
 ## DB Schema (EF Core — Code-First)
 
-Defined in `backend/Data/AppDbContext.cs`. Tables: `Readings`, `Cultivos`, `Etapas`, `RelayStatuses`, `BleScanLogs`. Database is created via `EnsureCreated()` (no migrations).
+Defined in `backend/Infrastructure/Persistence/AppDbContext.cs`. Tables: `Readings`, `Cultivos`, `Etapas`, and `RelayStatuses`. Database is created via `EnsureCreated()` (no migrations).
 
 ## File Structure
 
 ```
 backend/
-  Program.cs          — API endpoints + MQTT client setup (single-file minimal API)
-  Data/AppDbContext.cs — EF Core DbContext
-  Models/             — Reading, Cultivo, Etapa, RelayStatus, BleScanLog, etc.
-  Services/AutomationService.cs — Background irrigation logic
-  wwwroot/            — Static HTML frontend (index, estado, pozo, recetas, diagnostico)
-ble-service/
-  main.py             — BLE serial bridge + passive BLE scanner + MQTT bridge
+  Program.cs          — Composition root and dependency registration
+  Api/                — HTTP endpoints and request contracts
+  Application/        — Use cases and infrastructure abstractions
+  Domain/             — Entities and irrigation rules
+  Infrastructure/     — EF Core, MQTT adapters, and hosted automation
+  wwwroot/            — Static HTML frontend (index, estado, pozo, recetas)
+serial-service/
+  main.py             — RS-485 serial bridge + MQTT bridge
 mosquitto/
-  mosquitto.conf      — Broker config (anonymous, WS on 9001)
+  mosquitto.conf      — Docker broker config (anonymous TCP listener)
+  mosquitto.native.conf — Local-only broker config for native development
 data/
   readings.db         — SQLite database (git-tracked, lives on Pi)
 ```

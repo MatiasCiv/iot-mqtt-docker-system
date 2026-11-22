@@ -7,7 +7,7 @@ El sistema actualmente está en una fase avanzada donde ya incluye:
 - lógica de negocio
 - visualización avanzada
 - automatización cíclica en backend
-- preparación para control físico de actuadores (válvulas vía Bluetooth + Arduino)
+- control físico de actuadores (válvulas mediante RS-485 + Arduino)
 
 ---
 
@@ -19,15 +19,15 @@ Sistema desacoplado basado en eventos:
     ↓ HTTP
 [Backend .NET (ASP.NET Core)]
     ↓ MQTT publish/subscribe
-[Python BLE Service]
-    ↓ Bluetooth (HC-05)
+[RS-485 Serial Service]
+    ↓ RS-485 serial port
 [Arduino]
     ↓
 Actuadores físicos (relés / válvulas / bomba)
 
 Y en paralelo:
 
-[Python BLE Service] → MQTT → [.NET] → SQLite
+[RS-485 Serial Service] → MQTT → [.NET] → SQLite
 
 ---
 
@@ -35,19 +35,19 @@ Y en paralelo:
 
 ---
 
-1. ✅ BLE SERVICE (Python)
+1. ✅ RS-485 SERIAL SERVICE (Python)
 
 - Lenguaje: Python 3.11
 - Función:
     - Simulación de sensores (temperatura y humedad)
     - Publicación periódica (~5s)
-    - Puente MQTT ↔ Bluetooth
+    - Puente MQTT ↔ RS-485 serial
 
 Publica en:
-- Topic: "ble/readings"
+- Topic: "rs485/readings"
 
 Recibe:
-- Topic: "ble/commands"
+- Topic: "rs485/commands"
 
 Responsabilidades:
 - enviar datos a .NET
@@ -61,9 +61,9 @@ Responsabilidades:
 - Comunicación desacoplada
 
 Topics principales:
-- ble/readings (sensores)
-- ble/commands (actuadores)
-- ble/status (estado Arduino, futuro)
+- rs485/readings (sensores)
+- rs485/commands (actuadores)
+- rs485/status (estado Arduino)
 
 ---
 
@@ -273,7 +273,7 @@ Permite:
 
 Flujo definido:
 
-UI → POST /actuador → MQTT → Python → Bluetooth → Arduino
+UI → POST /actuador → MQTT → Python → RS-485 → Arduino
 
 Formato:
 
@@ -293,11 +293,11 @@ Arduino:
 
 🔌 HARDWARE PREVISTO
 
-Arduino + HC-05:
+Arduino + transceptor RS-485:
 
 Funciones:
 - control de relés (válvulas)
-- comunicación serie BLE
+- comunicación serie RS-485
 - retorno de estado
 
 ---

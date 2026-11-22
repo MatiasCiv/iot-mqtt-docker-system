@@ -3,18 +3,18 @@ Voy a ordenártelo por fases para que tenga sentido 👍
 
 🐳 🔹 FASE 1 — Docker básico (primer contenedor Python)
 🔧 Construir imagen
- build -t ble-service .
+ build -t serial-service .
 👉 Crea una imagen Docker a partir del Dockerfile
 👉 -t asigna un nombre
 
 ▶️ Ejecutar contenedor
- run -it ble-service
+ run -it serial-service
 👉 Arranca el contenedor
 👉 -it = modo interactivo (ves logs en consola)
 
 📦 🔹 FASE 2 — Instalación de dependencias Python
 🔧 Reinstalar imagen tras cambios
- build -t ble-service .
+ build -t serial-service .
 👉 Necesario cuando cambias:
 
 requirements.txt
@@ -23,7 +23,7 @@ Dockerfile
 
 🌐 🔹 FASE 3 — Pruebas HTTP (antes de MQTT)
 ▶️ Ejecutar contenedor
- run -it ble-service
+ run -it serial-service
 
 ⚙️ Backend .NET
 dotnet run
@@ -34,14 +34,14 @@ ipconfig
 👉 Obtener IP del PC para conectar desde Docker
 
 🔥 Abrir puerto en firewall
-netsh advfirewall firewall add rule name="BLE API" dir=in action=allow protocol=TCP localport=5000
+netsh advfirewall firewall add rule name="Irrigation API" dir=in action=allow protocol=TCP localport=5000
 
 🧱 🔹 FASE 4 — Crear backend .NET
 Crear proyecto
-dotnet new webapi -n BackendBLE
+dotnet new webapi -n IrrigationBackend
 
 Entrar en carpeta
-cd BackendBLE
+cd IrrigationBackend
 
 🐍 🔹 FASE 5 — Problemas con Python local
 Instalar dependencias Python en local
@@ -53,7 +53,7 @@ Levantar broker manual
 👉 Crea el servidor MQTT
 
 Escuchar mensajes MQTT (debug)
- run -it eclipse-mosquitto mosquitto_sub -h host.docker.internal -t ble/readings
+ run -it eclipse-mosquitto mosquitto_sub -h host.docker.internal -t rs485/readings
 👉 Te permite ver lo que se publica
 
 🐳 🔹 FASE 7 — Docker Compose (gran salto)
@@ -109,6 +109,6 @@ docker-compose up
 └─────┬────────┘
       │
 ┌─────▼────────┐        ┌──────────────┐
-│ ble-service  │  --->  │   backend    │
+│serial-service│  --->  │   backend    │
 │ (Python)     │        │ (.NET)       │
 └──────────────┘        └──────────────┘

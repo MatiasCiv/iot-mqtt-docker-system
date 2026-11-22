@@ -1,183 +1,36 @@
-🧠 PROMPT COMPLETO – SISTEMA IOT BLUETOOTH + MQTT + DOCKER
-Estoy desarrollando un sistema IoT en Raspberry Pi con las siguientes características:
+# Contexto vigente del sistema IoT de riego
 
-🧱 Arquitectura:
-- Raspberry Pi (Linux)
-- Bluetooth clásico (HC-05 conectado a Arduino)
-- Puerto RFCOMM (/dev/rfcomm0)
-- Docker + docker-compose
-- MQTT (Mosquitto)
-- Backend en .NET (API + lógica)
-- Servicio Python (ble-service) que conecta Bluetooth ↔ MQTT
-- Frontend accesible en http://localhost:5000
+El proyecto automatiza el riego de cultivos mediante sensores y relés conectados a un Arduino. La comunicación física entre el servidor y el controlador se realiza por RS-485 usando un puerto serie.
 
-📡 Flujo de datos:
-Arduino (HC-05 por Bluetooth)
-→ /dev/rfcomm0
-→ ble-service (Python con pyserial)
-→ MQTT (topics: ble/readings, ble/status, ble/commands)
-→ backend (.NET)
-→ UI
+## Arquitectura
 
----
+Arduino (sensores y relés)
+→ transceptor RS-485
+→ `serial-service` (Python + pyserial)
+→ MQTT (Mosquitto)
+→ backend .NET 8 + SQLite
+→ frontend estático en `backend/wwwroot`
 
-⚙️ Estado actual del sistema:
+Docker Compose ejecuta Mosquitto, el servicio serie y el backend. El servicio serie solo recibe acceso al dispositivo indicado por `SERIAL_DEVICE`; no requiere modo privilegiado.
 
-✅ Bluetooth configurado correctamente
-✅ rfcomm se gestiona con systemd (rfcomm-auto.service)
-✅ usando correctamente `rfcomm bind` (NO connect)
-✅ estado correcto tras reboot:
-   rfcomm0: ... channel 1 clean OR closed
+## Enlace serie
 
-✅ docker-compose levanta:
-- mqtt
-- ble-service
-- backend
+- Puerto configurable mediante `SERIAL_PORT` (por ejemplo `/dev/ttyUSB0` en Linux o `COM3` en Windows).
+- Velocidad configurable con `SERIAL_BAUDRATE`, predeterminada a 9600 baudios, 8N1.
+- Las tramas actuales son líneas UTF-8 terminadas en `\n`.
+- Las lecturas de sensores y comandos de relé son objetos JSON por línea.
+- RS-485 especifica la capa eléctrica. El firmware del Arduino debe implementar el formato de línea indicado; este repositorio no incluye el firmware.
 
-✅ ble-service:
-- usa pyserial
-- implementa reconexión automática
-- thread leyendo serial
-- publica en MQTT
-- escucha comandos MQTT
+## MQTT
 
-✅ protección de errores:
-- try global para evitar que el contenedor muera
-- retry de conexión serial
-- espera a que exista /dev/rfcomm0 antes de abrirlo
+- `rs485/readings`: lecturas de temperatura y humedad.
+- `rs485/status`: estados de relés y estado del puerto serie.
+- `rs485/commands`: acciones de relé que el puente reenvía al Arduino.
 
-✅ código actual para conexión serial:
+El host del broker se configura con `MQTT_BROKER` y `MQTT_PORT`. En Docker Compose se usa el nombre de servicio `mqtt`; en ejecución nativa el valor predeterminado es `127.0.0.1:1883`.
 
-    while True:
-        try:
-            print("⏳ esperando dispositivo /dev/rfcomm0...")
+## Backend
 
-            while not os.path.exists("/dev/rfcomm0"):
-                print("⏳ /dev/rfcomm0 no existe aún...")
-                time.sleep(2)
+El backend expone la API REST y la interfaz web, guarda lecturas en `data/readings.db` y ejecuta la automatización cada 10 segundos. El puerto HTTP predeterminado es 5000. Los cultivos en modo `MANUAL` no envían comandos automáticos.
 
-            print("✅ dispositivo detectado")
-
-            ser = serial.Serial(
-                "/dev/rfcomm0",
-                9600,
-                timeout=1,
-                write_timeout=1
-            )
-
-            ser.reset_input_buffer()
-            ser.reset_output_buffer()
-
-            ser.write(b"\n")
-            ser.flush()
-
-            print("✅ RFComm completamente operativo")
-
-            break
-
-        except Exception as e:
-            print("⏳ esperando RFComm...", e)
-            time.sleep(2)
-
-
----
-
-⚠️ Problema actual:
-
-Después de reboot:
-
-- rfcomm está OK (clean o closed)
-- docker arranca correctamente
-- PERO:
-
-❌ ble-service se cae con exit 137
-❌ se conecta a MQTT pero se desconecta inmediatamente
-❌ backend no recibe datos
-❌ UI no muestra estado
-
----
-
-🔍 Observaciones importantes:
-
-- No es problema de memoria (dmesg sin OOM)
-- No es problema de rfcomm (ya no está en "connected")
-- No hay conflictos con rfcomm.service (eliminado)
-- El dispositivo existe pero puede no estar listo completamente
-- Posible bloqueo interno de serial o fallo silencioso
-- Docker mata el proceso (exit 137) sin logs claros
-
----
-
-🎯 Objetivo:
-
-Conseguir que:
-
-✅ ble-service NO se caiga nunca
-✅ conexión serial sea completamente estable
-✅ sistema funcione tras reboot sin intervención
-✅ se reciban datos del Arduino en backend/UI
-✅ evitar estados tty-attached rotos
-✅ arquitectura robusta en producción
-
----
-
-🚀 Necesito ayuda para:
-
-1. Diagnosticar por qué ble-service sigue muriendo (exit 137) aunque:
-   - rfcomm esté limpio
-   - exista /dev/rfcomm0
-   - haya retry + try global
-
-2. Mejorar la apertura del puerto serial para evitar bloqueos internos
-
-3. Asegurar que el servicio Python:
-   - nunca se bloquea silenciosamente
-   - nunca muere
-   - siempre recupera conexión
-
-4. Validar si:
-   - rfcomm "bind" es suficiente o falta algo más
-   - hay condiciones de carrera con Docker
-
----
-
-IMPORTANTE:
-Este sistema ya ha pasado por:
-- conflictos rfcomm connect vs bind
-- problemas de permisos
-- systemd duplicado
-- estado kernel persistente
-- race conditions de dispositivo
-- integración Docker + hardware real
-
-Ahora estamos en el último bug de estabilidad del servicio Python con el driver serial.
-
----
-
-Quiero una solución robusta, estilo producción, no solo parches.
-
-
-💥 POR QUÉ ESTE PROMPT ES BUENO
-Incluye:
-✅ arquitectura completa
-✅ estado actual real
-✅ código relevante
-✅ problemas ya descartados
-✅ contexto técnico profundo
-✅ objetivo claro
-
-🚀 SIGUIENTE PASO
-Puedes pegar este prompt en:
-
-otro agente GPT
-Claude / Gemini
-compañero dev
-documentación del proyecto
-
-
-🏁
-💥 literalmente estás en el último 1% del sistema
-👉 si quieres en el siguiente paso podemos hacer:
-✅ versión final estable (código definitivo)
-✅ hardening producción
-✅ watchdog + healthcheck
+Para desarrollar, consulta `backend/README.md`. Para cambiar los mensajes intercambiados con el Arduino, actualiza el firmware junto con `serial-service/main.py`.
