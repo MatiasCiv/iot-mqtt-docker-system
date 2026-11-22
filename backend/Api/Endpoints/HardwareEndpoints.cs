@@ -12,8 +12,15 @@ public static class HardwareEndpoints
 
         app.MapPost("/relay-control", async (HardwareApplicationService service, RelayRequest data) =>
         {
-            await service.SendRelayCommandAsync(data.Relay, data.Action);
-            return Results.Ok(new { mensaje = "Comando enviado" });
+            try
+            {
+                await service.SendRelayCommandAsync(data);
+                return Results.Ok(new { mensaje = "Comando enviado" });
+            }
+            catch (ArgumentException exception)
+            {
+                return Results.BadRequest(new { error = exception.Message });
+            }
         });
 
         return app;

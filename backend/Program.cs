@@ -12,9 +12,12 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddSingleton<IMqttClient>(_ => new MqttFactory().CreateMqttClient());
 builder.Services.AddSingleton<MqttMessageProcessor>();
+builder.Services.AddSingleton<CommunicationsDiagnosticsState>();
 builder.Services.AddScoped<IIrrigationRepository, IrrigationRepository>();
+builder.Services.AddScoped<IDeviceRepository, DeviceRepository>();
 builder.Services.AddScoped<IrrigationApplicationService>();
-builder.Services.AddScoped<IRelayCommandPublisher, MqttRelayCommandPublisher>();
+builder.Services.AddScoped<DeviceConfigurationService>();
+builder.Services.AddSingleton<IRelayCommandPublisher, MqttRelayCommandPublisher>();
 builder.Services.AddScoped<HardwareApplicationService>();
 builder.Services.AddHostedService<MqttConnectionService>();
 builder.Services.AddHostedService<AutomationService>();
@@ -39,6 +42,8 @@ app.MapReadingsEndpoints();
 app.MapCultivosEndpoints();
 app.MapEtapasEndpoints();
 app.MapHardwareEndpoints();
+app.MapDevicesEndpoints();
+app.MapCommunicationsEndpoints();
 
 app.UseDefaultFiles();
 app.UseStaticFiles();

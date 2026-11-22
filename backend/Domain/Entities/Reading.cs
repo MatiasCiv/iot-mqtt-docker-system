@@ -12,6 +12,9 @@ public class Reading
     [JsonPropertyName("temperatura")]
     public double Temperatura { get; set; }
 
+    [JsonPropertyName("temperaturaDisponible")]
+    public bool TemperaturaDisponible { get; set; } = true;
+
     [JsonPropertyName("humedad")]
     public double Humedad { get; set; }
 

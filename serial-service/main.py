@@ -1,8 +1,10 @@
+import json
 import os
 import signal
 import sys
 import threading
 import time
+from datetime import datetime, timezone
 
 import paho.mqtt.client as mqtt
 import serial
@@ -11,9 +13,9 @@ MQTT_BROKER = os.environ.get("MQTT_BROKER", "127.0.0.1")
 MQTT_PORT = int(os.environ.get("MQTT_PORT", "1883"))
 SERIAL_PORT = os.environ.get(
     "SERIAL_PORT",
-    "COM3" if os.name == "nt" else "/dev/ttyUSB0"
+    "COM3" if os.name == "nt" else "/dev/ttyACM0"
 )
-SERIAL_BAUDRATE = int(os.environ.get("SERIAL_BAUDRATE", "9600"))
+SERIAL_BAUDRATE = int(os.environ.get("SERIAL_BAUDRATE", "115200"))
 TOPIC_COMMANDS = "rs485/commands"
 TOPIC_READINGS = "rs485/readings"
 TOPIC_STATUS = "rs485/status"
@@ -21,6 +23,7 @@ TOPIC_STATUS = "rs485/status"
 running = True
 serial_connected = False
 serial_port = None
+last_serial_error = None
 serial_lock = threading.Lock()
 client = None
 
@@ -30,6 +33,11 @@ def stop_service(signum, frame):
     print("\nStopping serial service and closing connections.")
     running = False
     close_serial_port()
+    if client is not None and client.is_connected():
+        status_info = publish_bridge_status(client, False, "serial_service_stopped")
+        status_info.wait_for_publish(timeout=2)
+        if not status_info.is_published():
+            print("Could not publish the serial-service shutdown status.")
 
 
 signal.signal(signal.SIGTERM, stop_service)
@@ -47,8 +55,20 @@ def close_serial_port():
         serial_connected = False
 
 
+def publish_bridge_status(client_mqtt, connected, error=None):
+    payload = json.dumps({
+        "type": "bridgeStatus",
+        "connected": connected,
+        "port": SERIAL_PORT,
+        "baudRate": SERIAL_BAUDRATE,
+        "error": error,
+        "timestamp": datetime.now(timezone.utc).isoformat()
+    })
+    return client_mqtt.publish(TOPIC_STATUS, payload, qos=1, retain=True)
+
+
 def connect_serial_port():
-    global serial_port, serial_connected
+    global serial_port, serial_connected, last_serial_error
 
     if not serial_lock.acquire(timeout=1.0):
         return False
@@ -68,11 +88,13 @@ def connect_serial_port():
             serial_port.write(b"\n")
             serial_port.flush()
             serial_connected = True
+            last_serial_error = None
             print(f"Serial connection established on {SERIAL_PORT} at {SERIAL_BAUDRATE} baud.")
             return True
     except (serial.SerialException, OSError) as exception:
         if serial_connected:
             print(f"Serial connection lost: {exception}")
+        last_serial_error = str(exception)
         close_serial_port()
         return False
     finally:
@@ -122,21 +144,25 @@ def publish_serial_line(client_mqtt, line):
 
 
 def serial_reader(client_mqtt):
-    global serial_connected, running
+    global serial_connected, running, last_serial_error
     print("Serial reader thread started.")
-    last_reported_state = None
+    last_reported_status = None
 
     while running:
-        if serial_connected != last_reported_state:
-            state = "CONNECTED" if serial_connected else "DISCONNECTED"
-            client_mqtt.publish(TOPIC_STATUS, f"STATUS:{state}", qos=1, retain=True)
-            last_reported_state = serial_connected
-
         if not serial_connected:
             connect_serial_port()
-            if not serial_connected:
-                time.sleep(5)
-                continue
+
+        current_status = (serial_connected, last_serial_error)
+        if current_status != last_reported_status:
+            publish_bridge_status(
+                client_mqtt,
+                serial_connected,
+                last_serial_error)
+            last_reported_status = current_status
+
+        if not serial_connected:
+            time.sleep(5)
+            continue
 
         if serial_lock.acquire(timeout=1.0):
             try:
@@ -147,6 +173,7 @@ def serial_reader(client_mqtt):
                         publish_serial_line(client_mqtt, line)
             except (serial.SerialException, OSError) as exception:
                 print(f"Serial read failed: {exception}")
+                last_serial_error = str(exception)
                 close_serial_port()
             finally:
                 serial_lock.release()
@@ -159,6 +186,18 @@ def main():
     print("Starting RS-485 serial service.")
 
     client = mqtt.Client(client_id="serial-service-client")
+    client.will_set(
+        TOPIC_STATUS,
+        json.dumps({
+            "type": "bridgeStatus",
+            "connected": False,
+            "port": SERIAL_PORT,
+            "baudRate": SERIAL_BAUDRATE,
+            "error": "serial_service_lost",
+            "timestamp": datetime.now(timezone.utc).isoformat()
+        }),
+        qos=1,
+        retain=True)
     client.on_connect = on_connect
     client.on_message = on_message
 

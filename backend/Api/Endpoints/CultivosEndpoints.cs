@@ -9,7 +9,16 @@ public static class CultivosEndpoints
     public static IEndpointRouteBuilder MapCultivosEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapPost("/cultivos", async (Cultivo cultivo, IrrigationApplicationService service) =>
-            Results.Ok(await service.CreateCultivoAsync(cultivo)));
+        {
+            try
+            {
+                return Results.Ok(await service.CreateCultivoAsync(cultivo));
+            }
+            catch (ArgumentException exception)
+            {
+                return Results.BadRequest(new { error = exception.Message });
+            }
+        });
 
         app.MapPost("/cultivos/{id}/iniciar", async (int id, IrrigationApplicationService service) =>
         {
@@ -41,8 +50,59 @@ public static class CultivosEndpoints
 
         app.MapPost("/modo", async (ModoRequest data, IrrigationApplicationService service) =>
         {
-            if (!await service.SetModeAsync(data.CultivoId, data.Modo)) return Results.NotFound();
-            return Results.Ok(new { mensaje = "Modo actualizado" });
+            try
+            {
+                if (!await service.SetModeAsync(data.CultivoId, data.Modo)) return Results.NotFound();
+                return Results.Ok(new { mensaje = "Modo actualizado" });
+            }
+            catch (ArgumentException exception)
+            {
+                return Results.BadRequest(new { error = exception.Message });
+            }
+        });
+
+        app.MapPost("/cultivos/{id:int}/estrategia", async (
+            int id,
+            IrrigationStrategyRequest request,
+            IrrigationApplicationService service) =>
+        {
+            try
+            {
+                if (!await service.SetIrrigationStrategyAsync(id, request.EstrategiaRiego))
+                {
+                    return Results.NotFound();
+                }
+
+                return Results.Ok(new { mensaje = "Estrategia de riego actualizada" });
+            }
+            catch (ArgumentException exception)
+            {
+                return Results.BadRequest(new { error = exception.Message });
+            }
+        });
+
+        app.MapPut("/cultivos/{id:int}/configuracion", async (
+            int id,
+            CultivoConfigurationRequest request,
+            IrrigationApplicationService service) =>
+        {
+            try
+            {
+                if (!await service.UpdateCultivoConfigurationAsync(
+                    id,
+                    request.SensorId,
+                    request.RelayChannelId,
+                    request.EstrategiaRiego))
+                {
+                    return Results.NotFound();
+                }
+
+                return Results.Ok(new { mensaje = "Configuración del cultivo actualizada" });
+            }
+            catch (ArgumentException exception)
+            {
+                return Results.BadRequest(new { error = exception.Message });
+            }
         });
 
         return app;

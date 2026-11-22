@@ -22,10 +22,10 @@ services:
     environment:
       - MQTT_BROKER=mqtt
       - MQTT_PORT=1883
-      - SERIAL_PORT=${SERIAL_DEVICE:-/dev/ttyUSB0}
-      - SERIAL_BAUDRATE=${SERIAL_BAUDRATE:-9600}
+      - SERIAL_PORT=${SERIAL_DEVICE:-/dev/ttyACM0}
+      - SERIAL_BAUDRATE=${SERIAL_BAUDRATE:-115200}
     devices:
-      - ${SERIAL_DEVICE:-/dev/ttyUSB0}:${SERIAL_DEVICE:-/dev/ttyUSB0}
+      - ${SERIAL_DEVICE:-/dev/ttyACM0}:${SERIAL_DEVICE:-/dev/ttyACM0}
     stop_grace_period: 3s
     depends_on:
       mqtt:

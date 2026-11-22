@@ -9,6 +9,9 @@ public class RelayStatus
     [JsonPropertyName("relay")]
     public int Relay { get; set; }
 
+    [JsonPropertyName("nodeAddress")]
+    public int? NodeAddress { get; set; }
+
     [JsonPropertyName("status")]
     public string Status { get; set; } = "";
 

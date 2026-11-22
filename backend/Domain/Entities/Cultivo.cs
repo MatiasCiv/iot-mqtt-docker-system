@@ -18,6 +18,10 @@ public class Cultivo
 
     public string Modo { get; set; } = "AUTO";
 
+    public string EstrategiaRiego { get; set; } = "HUMEDAD";
+
+    public int? RelayChannelId { get; set; }
+
     public Etapa? ObtenerEtapaActual(IEnumerable<Etapa> etapas, DateTime fechaActualUtc)
     {
         var diasTranscurridos = (fechaActualUtc - FechaInicio).Days;

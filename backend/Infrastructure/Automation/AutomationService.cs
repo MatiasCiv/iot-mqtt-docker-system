@@ -1,6 +1,7 @@
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
-using MQTTnet;
-using MQTTnet.Client;
+using WebApplication1.Application.Abstractions;
+using WebApplication1.Domain.Entities;
 using WebApplication1.Domain.Services;
 using WebApplication1.Infrastructure.Persistence;
 
@@ -9,16 +10,16 @@ namespace WebApplication1.Infrastructure.Automation;
 public class AutomationService : BackgroundService
 {
     private readonly IServiceScopeFactory _scopeFactory;
-    private readonly IMqttClient _mqttClient;
+    private readonly IRelayCommandPublisher _relayCommandPublisher;
     private readonly ILogger<AutomationService> _logger;
 
     public AutomationService(
         IServiceScopeFactory scopeFactory,
-        IMqttClient mqttClient,
+        IRelayCommandPublisher relayCommandPublisher,
         ILogger<AutomationService> logger)
     {
         _scopeFactory = scopeFactory;
-        _mqttClient = mqttClient;
+        _relayCommandPublisher = relayCommandPublisher;
         _logger = logger;
     }
 
@@ -36,25 +37,13 @@ public class AutomationService : BackgroundService
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var cultivos = await db.Cultivos.ToListAsync();
+        var localNow = DateTime.Now;
 
         foreach (var cultivo in cultivos)
         {
-            _logger.LogInformation("Processing crop {CropName}.", cultivo.Nombre);
-
             if (cultivo.Modo == "MANUAL")
             {
-                _logger.LogInformation("Crop {CropName} is in MANUAL mode; automation skipped.", cultivo.Nombre);
                 continue;
-            }
-
-            var lectura = await db.Readings
-                .Where(reading => reading.DeviceId == cultivo.SensorId)
-                .OrderByDescending(reading => reading.Timestamp)
-                .FirstOrDefaultAsync();
-
-            if (lectura == null)
-            {
-                return;
             }
 
             var etapas = await db.Etapas
@@ -63,57 +52,181 @@ public class AutomationService : BackgroundService
                 .ToListAsync();
             var etapaActual = cultivo.ObtenerEtapaActual(etapas, DateTime.UtcNow);
 
-            _logger.LogInformation(
-                "Current humidity: {Humidity}; stage minimum: {MinimumHumidity}.",
-                lectura.Humedad,
-                etapaActual?.HumedadMin);
+            var relayChannel = cultivo.Relay;
+            int? nodeAddress = null;
+            if (cultivo.RelayChannelId is int relayChannelId)
+            {
+                var registeredRelay = await db.RelayChannels
+                    .Include(relay => relay.Node)
+                    .SingleOrDefaultAsync(relay => relay.Id == relayChannelId);
+                if (registeredRelay?.Node is null)
+                {
+                    _logger.LogError(
+                        "Crop {CropName} references missing relay channel {RelayChannelId}.",
+                        cultivo.Nombre,
+                        relayChannelId);
+                    continue;
+                }
+
+                relayChannel = registeredRelay.Channel;
+                nodeAddress = registeredRelay.Node.Address;
+            }
+
+            var relayStatus = await db.RelayStatuses
+                .Where(status => status.Relay == relayChannel && status.NodeAddress == nodeAddress)
+                .OrderByDescending(status => status.Timestamp)
+                .Select(status => status.Status)
+                .FirstOrDefaultAsync() ?? "UNKNOWN";
 
             if (etapaActual is null)
             {
+                if (cultivo.EstrategiaRiego == "PROGRAMADO" && relayStatus == "ON")
+                {
+                    await PublishRelayCommandAsync(nodeAddress, null, relayChannel, "OFF");
+                }
+
                 continue;
             }
 
-            var estadoReal = await db.RelayStatuses
-                .Where(relay => relay.Relay == cultivo.Relay)
-                .OrderByDescending(relay => relay.Timestamp)
+            if (cultivo.EstrategiaRiego == "PROGRAMADO")
+            {
+                await ProcessScheduledIrrigationAsync(
+                    db,
+                    cultivo.Nombre,
+                    etapaActual,
+                    nodeAddress,
+                    relayChannel,
+                    relayStatus,
+                    localNow);
+                continue;
+            }
+
+            if (cultivo.EstrategiaRiego != "HUMEDAD")
+            {
+                _logger.LogError(
+                    "Crop {CropName} has unsupported irrigation strategy {Strategy}.",
+                    cultivo.Nombre,
+                    cultivo.EstrategiaRiego);
+                continue;
+            }
+
+            var reading = await db.Readings
+                .Where(item => item.DeviceId == cultivo.SensorId)
+                .OrderByDescending(item => item.Timestamp)
                 .FirstOrDefaultAsync();
-            var estadoActual = estadoReal?.Status ?? "UNKNOWN";
-            var accion = IrrigationPolicy.Decide(
-                lectura.Humedad,
+            if (reading is null)
+            {
+                _logger.LogInformation("No sensor reading available for crop {CropName}.", cultivo.Nombre);
+                continue;
+            }
+
+            var action = IrrigationPolicy.Decide(
+                reading.Humedad,
                 etapaActual.HumedadMin,
                 etapaActual.HumedadMax,
-                estadoActual);
-
-            if (accion == RelayAction.None)
+                relayStatus);
+            if (action == RelayAction.None)
             {
-                _logger.LogInformation("Humidity is in range; no relay change.");
                 continue;
             }
 
-            _logger.LogInformation(
-                "{Action} irrigation for relay {Relay}.",
-                accion == RelayAction.On ? "Starting" : "Stopping",
-                cultivo.Relay);
-            await EnviarComandoRelay(cultivo.SensorId, cultivo.Relay, accion.ToString().ToUpperInvariant());
+            await PublishRelayCommandAsync(
+                nodeAddress,
+                cultivo.SensorId,
+                relayChannel,
+                action.ToString().ToUpperInvariant());
         }
     }
 
-    private async Task EnviarComandoRelay(string deviceId, int relay, string action)
+    private async Task ProcessScheduledIrrigationAsync(
+        AppDbContext db,
+        string cropName,
+        Etapa stage,
+        int? nodeAddress,
+        int relayChannel,
+        string relayStatus,
+        DateTime localNow)
     {
-        var comando = new
+        IrrigationSchedule? activeSchedule = null;
+        DateTime scheduledEnd = default;
+
+        if (stage.RiegoActivo)
         {
+            var schedules = await db.IrrigationSchedules
+                .Where(schedule => schedule.EtapaId == stage.Id && schedule.DayOfWeek == (int)localNow.DayOfWeek)
+                .ToListAsync();
+
+            foreach (var schedule in schedules)
+            {
+                if (!TimeOnly.TryParseExact(
+                    schedule.StartTime,
+                    "HH:mm",
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.None,
+                    out var startTime))
+                {
+                    _logger.LogError(
+                        "Schedule {ScheduleId} has invalid time {StartTime}.",
+                        schedule.Id,
+                        schedule.StartTime);
+                    continue;
+                }
+
+                var start = localNow.Date.Add(startTime.ToTimeSpan());
+                var end = start.AddMinutes(schedule.DurationMinutes);
+                if (localNow >= start && localNow < end)
+                {
+                    activeSchedule = schedule;
+                    scheduledEnd = end;
+                    break;
+                }
+            }
+        }
+
+        if (activeSchedule is not null && relayStatus != "ON")
+        {
+            var remainingSeconds = (int)Math.Ceiling((scheduledEnd - localNow).TotalSeconds);
+            _logger.LogInformation(
+                "Starting scheduled irrigation for crop {CropName}, node {NodeAddress}, relay {Relay}, for {DurationSeconds} seconds.",
+                cropName,
+                nodeAddress,
+                relayChannel,
+                remainingSeconds);
+            await PublishRelayCommandAsync(
+                nodeAddress,
+                null,
+                relayChannel,
+                "ON",
+                remainingSeconds);
+        }
+        else if (activeSchedule is null && relayStatus == "ON")
+        {
+            _logger.LogInformation(
+                "Stopping scheduled irrigation for crop {CropName}, node {NodeAddress}, relay {Relay}.",
+                cropName,
+                nodeAddress,
+                relayChannel);
+            await PublishRelayCommandAsync(nodeAddress, null, relayChannel, "OFF");
+        }
+    }
+
+    private Task PublishRelayCommandAsync(
+        int? nodeAddress,
+        string? deviceId,
+        int relayChannel,
+        string action,
+        int? durationSeconds = null)
+    {
+        _logger.LogInformation(
+            "Publishing relay command for node {NodeAddress}, relay {Relay}: {Action}.",
+            nodeAddress,
+            relayChannel,
+            action);
+        return _relayCommandPublisher.PublishAsync(
+            nodeAddress,
+            relayChannel,
+            action,
             deviceId,
-            relay,
-            action
-        };
-        var payload = System.Text.Json.JsonSerializer.Serialize(comando);
-        _logger.LogInformation("Publishing MQTT command: {Payload}", payload);
-
-        var message = new MqttApplicationMessageBuilder()
-            .WithTopic("rs485/commands")
-            .WithPayload(payload)
-            .Build();
-
-        await _mqttClient.PublishAsync(message);
+            durationSeconds);
     }
 }

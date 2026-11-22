@@ -1,286 +1,183 @@
 <!DOCTYPE html>
 <html lang="es">
-
 <head>
     <meta charset="UTF-8">
-    <title>Estado</title>
-
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Estado del riego</title>
     <style>
-        body {
-            font-family: Arial;
-            background: #0f172a;
-            color: white;
-            text-align: center;
-        }
-
-        .bloque {
-            background: #1e293b;
-            padding: 15px;
-            margin: 15px auto;
-            width: 320px;
-            border-radius: 8px;
-        }
-        
-        .ok {
-            border: 2px solid #22c55e;
-        }
-
-        .warning {
-            border: 2px solid #facc15;
-        }
-
-        .error {
-            border: 2px solid #ef4444;
-        }
-
-        .estado-ok {
-            color: #22c55e;
-        }
-
-        .estado-warning {
-            color: #facc15;
-        }
-
-        .estado-error {
-            color: #ef4444;
-        }
-        
-        .sin-datos {
-            border: 2px solid #6b7280;
-        }
-
-        .estado-sin-datos {
-            color: #9ca3af;
-        }
-
-
+        body { font-family: Arial, sans-serif; background: #0f172a; color: white; text-align: center; margin: 0; padding: 20px; }
+        .crop { background: #1e293b; border-radius: 8px; padding: 16px; margin: 14px auto; max-width: 520px; }
+        .ok { border: 2px solid #22c55e; }
+        .warning { border: 2px solid #facc15; }
+        .error { border: 2px solid #ef4444; }
+        .no-data { border: 2px solid #64748b; }
+        button { padding: 8px 14px; margin: 5px; border: 0; border-radius: 6px; background: #22c55e; color: white; cursor: pointer; }
+        .relay-on { color: #86efac; }
+        .relay-off { color: #fca5a5; }
+        a { color: #86efac; }
     </style>
 </head>
-
 <body>
+    <h1>Estado del sistema de riego</h1>
+    <p><a href="/">Inicio</a> · <a href="/recetas.html">Recetas</a> · <a href="/dispositivos.html">Nodos</a> · <a href="/comunicaciones.html">Comunicaciones</a></p>
+    <div id="crops">Cargando estado…</div>
 
-<h1>📊 Estado del Sistema</h1>
-
-<div id="contenedor-cultivos"></div>
-
-<script>
-
-
-
-
-
-async function cargarEstado() {
-
-    let estadoReles = [];
-
-    const resReles = await fetch("/relay-status");
-    estadoReles = await resReles.json();
-
-
-
-    const cont = document.getElementById("contenedor-cultivos");
-
-    // limpiar (mantener título)
-    cont.innerHTML = "";
-
-    const cultivos = await fetch("/cultivos").then(r => r.json());
-    
-
-    if (cultivos.length === 0) {
-        cont.innerHTML += "<p>No hay cultivos</p>";
-        return;
-    }
-
-    // 🔥 recorrer todos los cultivos
-    for (const cultivo of cultivos) {
-
-        try {
-
-            // 🔥 Determinar estado
-            let estado = "OK";
-            let clase = "ok";
-            let textoEstado = "✅ OK";
-
-                        
-            // ✅ etapa actual
-            const etapa = await fetch(`/cultivos/${cultivo.id}/etapa-actual`)
-                .then(r => r.json());
-
-            // ✅ obtener etapas completas
-            const etapas = await fetch(`/etapas/${cultivo.id}`)
-                .then(r => r.json());
-
-            const etapaActual = etapas.find(e => e.nombre === etapa.etapaActual);
-
-            // ✅ obtener última lectura REAL
-            const lecturas = await fetch(`/readings/${cultivo.sensorId}`)
-                .then(r => r.json());
-
-            const ultima = lecturas[0];
-
-            const temp = ultima ?.temperatura;
-            const hum = ultima ?.humedad;
-
-
-            
-            const ahora = new Date();
-
-            // ✅ si no hay datos -> sin datos
-            if (!ultima || temp == null || hum == null) {
-                estado = "SIN_DATOS";
-                clase = "sin-datos";
-                textoEstado = "⚫ Sin datos";
-
-            } else {
-
-                const tiempoLectura = new Date(ultima.timestamp+ "Z");
-                const minutos = (ahora - tiempoLectura) / 60000;
-
-                // ✅ datos antiguos
-                if (minutos > 10) {
-                    estado = "SIN_DATOS";
-                    clase = "sin-datos";
-                    textoEstado = "⚫ Datos antiguos";
-
-                } else if (etapaActual) {
-
-                    const { humedadMin, humedadMax, temperaturaMin, temperaturaMax } = etapaActual;
-
-                    // 🔴 ERROR
-                    if (
-                        hum < humedadMin || hum > humedadMax ||
-                        temp < temperaturaMin || temp > temperaturaMax
-                    ) {
-                        estado = "ERROR";
-                        clase = "error";
-                        textoEstado = "🔴 Fuera de rango";
-                    }
-
-                    // 🟡 WARNING
-                    else if (
-                        Math.abs(hum - humedadMin) < 5 ||
-                        Math.abs(hum - humedadMax) < 5 ||
-                        Math.abs(temp - temperaturaMin) < 2 ||
-                        Math.abs(temp - temperaturaMax) < 2
-                    ) {
-                        estado = "WARNING";
-                        clase = "warning";
-                        textoEstado = "⚠️ Cerca de límite";
-                    }
-                }
-            }
-
-
-
-            // ✅ crear tarjeta
-            
-            const estadoRelay = estadoReles.find(r => r.relay === cultivo.relay);
-            const estadoTexto = estadoRelay ? estadoRelay.status : "UNKNOWN";
-            const colorRelay = estadoTexto === "ON" ? "lightgreen" : "salmon";
-            const icono = estadoTexto === "ON" ? "🟢 ENCENDIDO" : "🔴 APAGADO";
-            const div = document.createElement("div");
-
-            div.className = `bloque ${clase}`;
-
-            // 🛠️ CORRECCIÓN: Se cambiaron las referencias huérfanas 'etapa' y 'ultima' por propiedades de 'cultivo'.
-            div.innerHTML = `
-                🌱 <b>${cultivo.nombre}</b><br>
-                📡 ${cultivo.sensorId}<br>
-                🔌 Relay ${cultivo.relay}:<br>
-                <strong style="color:${colorRelay}; font-size:18px;">
-                    ${icono}
-                </strong>
-                <br><br>
-
-                ⚙️ Modo: <b>${cultivo.modo}</b><br>
-                <button onclick="setModo(${cultivo.id}, 'AUTO')">AUTO</button>
-                <button onclick="setModo(${cultivo.id}, 'MANUAL')">MANUAL</button>
-
-                <div id="manual-${cultivo.id}" style="margin-top:10px;">
-                    🔌 Control manual:<br>
-                    <button onclick="controlRelay(${cultivo.relay}, 'ON')">ON</button>
-                    <button onclick="controlRelay(${cultivo.relay}, 'OFF')">OFF</button>
-                </div>
-
-                <br>
-
-
-                
-                📍 Etapa: <b>${etapa.etapaActual}</b>
-                (${etapa.diasTranscurridos} días)<br>
-
-
-                🌡️ ${temp ?? "-"} °C<br>
-                💧 ${hum ?? "-"} %<br>
-                🕒 ${ultima ? new Date(ultima.timestamp + "Z").toLocaleTimeString() : "-"}<br><br>
-
-                <span class="estado-${clase}">
-                    ${textoEstado}
-                </span>
-            `;
-
-
-            cont.appendChild(div);
-            
-            
-            setTimeout(() => {
-                const manualDiv = document.getElementById(`manual-${cultivo.id}`);
-                const botones = manualDiv.querySelectorAll("button");
-
-                if (cultivo.modo === "MANUAL") {
-                    manualDiv.style.display = "block";
-
-                    botones.forEach(b => b.disabled = false);  // ✅ activar
-                } else {
-                    manualDiv.style.display = "none";
-
-                    botones.forEach(b => b.disabled = true);   // ✅ desactivar
-                }
-            }, 0);
-
-
-
-        } catch (error) {
-            console.error("Error con cultivo:", cultivo, error);
+    <script>
+        async function getJson(url) {
+            const response = await fetch(url);
+            if (!response.ok) throw new Error(`Error HTTP ${response.status}`);
+            return response.json();
         }
-    }
-}
 
-//CAMBIAR MODO
+        async function cargarEstado() {
+            const container = document.getElementById("crops");
+            try {
+                const [statuses, crops, nodes] = await Promise.all([
+                    getJson("/relay-status"),
+                    getJson("/cultivos"),
+                    getJson("/nodos")
+                ]);
+                const relayById = new Map(nodes.flatMap(node =>
+                    node.relays.map(relay => [relay.id, { ...relay, nodeAddress: node.address, nodeName: node.name }])
+                ));
+                const sensorById = new Map();
+                for (const node of nodes) {
+                    for (const sensor of node.sensors) {
+                        const registeredSensor = { ...sensor, nodeAddress: node.address, nodeName: node.name };
+                        sensorById.set(sensor.deviceId, registeredSensor);
+                    }
+                }
+                for (const node of nodes) {
+                    for (const sensor of node.sensors) {
+                        const legacyDeviceId = `N${node.address}-S${sensor.channel}`;
+                        if (!sensorById.has(legacyDeviceId)) {
+                            sensorById.set(legacyDeviceId, {
+                                ...sensor,
+                                nodeAddress: node.address,
+                                nodeName: node.name
+                            });
+                        }
+                    }
+                }
+                container.replaceChildren();
 
-async function setModo(cultivoId, modo) {
-    await fetch("/modo", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cultivoId, modo })
-    });
+                if (crops.length === 0) {
+                    container.textContent = "No hay cultivos configurados.";
+                    return;
+                }
 
-    cargarEstado(); 
-}
+                for (const crop of crops) {
+                    const [stageResponse, readings, stages] = await Promise.all([
+                        fetch(`/cultivos/${crop.id}/etapa-actual`),
+                        crop.sensorId ? getJson(`/readings/${encodeURIComponent(crop.sensorId)}`) : Promise.resolve([]),
+                        getJson(`/etapas/${crop.id}`)
+                    ]);
+                    const currentStage = stageResponse.ok ? await stageResponse.json() : null;
+                    const reading = readings[0];
+                    const stage = stages.find(item => item.nombre === currentStage?.etapaActual);
+                    const relay = relayById.get(crop.relayChannelId);
+                    const sensor = sensorById.get(crop.sensorId);
+                    const relayNumber = relay?.channel ?? crop.relay;
+                    const status = statuses.find(item =>
+                        item.relay === relayNumber &&
+                        (relay ? item.nodeAddress === relay.nodeAddress : item.nodeAddress == null)
+                    );
+                    const relayState = status?.status ?? "UNKNOWN";
+                    const now = Date.now();
+                    const readingTime = reading ? new Date(reading.timestamp).getTime() : NaN;
+                    const readingFresh = Number.isFinite(readingTime) && now - readingTime <= 10 * 60 * 1000;
+                    const relayTimestamp = status ? new Date(status.timestamp) : null;
+                    const relayTimestampLabel = relayTimestamp && Number.isFinite(relayTimestamp.getTime())
+                        ? relayTimestamp.toLocaleString()
+                        : null;
+                    const sensorLabel = sensor
+                        ? `${sensor.nodeName} / ${sensor.name} (canal ${sensor.channel})`
+                        : crop.sensorId
+                            ? "Sensor sin vincular; revisa la asignación en Recetas"
+                            : "No asignado";
+                    const modeLabel = crop.modo === "MANUAL" ? "Manual" : "Automático";
+                    const strategyLabel = crop.estrategiaRiego === "PROGRAMADO" ? "Por horario" : "Por humedad";
 
-//CONTROL RELE
+                    let stateClass = "no-data";
+                    let stateText = readingFresh ? "Lectura recibida" : "Sin lectura reciente";
+                    if (crop.estrategiaRiego === "HUMEDAD" && readingFresh && stage) {
+                        const outOfRange =
+                            reading.humedad < stage.humedadMin ||
+                            reading.humedad > stage.humedadMax ||
+                            (stage.temperaturaMin < stage.temperaturaMax &&
+                                reading.temperaturaDisponible !== false &&
+                                (reading.temperatura < stage.temperaturaMin ||
+                                    reading.temperatura > stage.temperaturaMax));
+                        stateClass = outOfRange ? "error" : "ok";
+                        stateText = outOfRange ? "Lectura fuera de rango" : "Lectura dentro de rango";
+                    } else if (crop.estrategiaRiego === "PROGRAMADO") {
+                        stateClass = currentStage ? "ok" : "no-data";
+                        stateText = currentStage ? "Riego por horario" : "Sin etapa activa";
+                    } else if (readingFresh) {
+                        stateClass = "ok";
+                    }
 
-async function controlRelay(relay, action) {
-    await fetch("/relay-control", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ relay, action })
-    });
-    
-    
-        setTimeout(cargarEstado, 500);
-        setTimeout(cargarEstado, 2000);
+                    const card = document.createElement("section");
+                    card.className = `crop ${stateClass}`;
+                    card.innerHTML = `
+                        <h2>${escapeHtml(crop.nombre)}</h2>
+                        <p>Nodo: ${escapeHtml(relay?.nodeName || "No asignado")} · Modbus: ${relay?.nodeAddress ?? "—"}</p>
+                        <p>Sensor: ${escapeHtml(sensorLabel)}</p>
+                        <p>Relé: ${escapeHtml(relay?.name || `Canal ${relayNumber}`)} · Último estado recibido: <b class="${relayState === "ON" ? "relay-on" : "relay-off"}">${escapeHtml(relayState)}</b>${relayTimestampLabel ? ` (${escapeHtml(relayTimestampLabel)})` : ""}</p>
+                        <p>Control: ${escapeHtml(modeLabel)} · Estrategia: ${escapeHtml(strategyLabel)}</p>
+                        ${crop.estrategiaRiego === "PROGRAMADO"
+                            ? "<small>ON/OFF es el último estado comunicado por el nodo; el horario determina cuándo se envían órdenes.</small>"
+                            : ""}
+                        <button onclick="setModo(${crop.id}, 'AUTO')">AUTO</button>
+                        <button onclick="setModo(${crop.id}, 'MANUAL')">MANUAL</button>
+                        <div id="manual-${crop.id}" ${crop.modo === "MANUAL" ? "" : "hidden"}>
+                            <button onclick="controlRelay(${crop.relayChannelId ?? "null"}, ${crop.relay}, 'ON')">Encender</button>
+                            <button onclick="controlRelay(${crop.relayChannelId ?? "null"}, ${crop.relay}, 'OFF')">Apagar</button>
+                        </div>
+                        <p>Etapa: ${escapeHtml(currentStage?.etapaActual || "Sin etapa")} (${currentStage?.diasTranscurridos ?? "—"} días)</p>
+                        <p>Temperatura: ${readingFresh
+                            ? (reading.temperaturaDisponible === false ? "No disponible" : `${reading.temperatura} °C`)
+                            : "—"} · Humedad: ${readingFresh ? reading.humedad : "—"} %</p>
+                        <p>Última lectura: ${readingFresh ? new Date(reading.timestamp).toLocaleString() : "—"}</p>
+                        <b>${stateText}</b>`;
+                    container.appendChild(card);
+                }
+            } catch (error) {
+                container.textContent = `No se pudo cargar el estado: ${error.message}`;
+            }
+        }
 
-}
-        method: "POST",
+        function escapeHtml(value) {
+            return String(value ?? "").replace(/[&<>"']/g, character => ({
+                "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+            })[character]);
+        }
 
+        async function setModo(cultivoId, modo) {
+            const response = await fetch("/modo", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ cultivoId, modo })
+            });
+            if (!response.ok) throw new Error(`No se pudo cambiar el modo (${response.status}).`);
+            await cargarEstado();
+        }
 
+        async function controlRelay(relayChannelId, legacyRelay, action) {
+            const payload = relayChannelId
+                ? { relayChannelId, action }
+                : { relay: legacyRelay, action };
+            const response = await fetch("/relay-control", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            });
+            if (!response.ok) throw new Error(`No se pudo enviar el comando (${response.status}).`);
+            setTimeout(cargarEstado, 500);
+        }
 
-// refresco automático
-setInterval(cargarEstado, 60000);
-cargarEstado();
-
-</script>
-
+        cargarEstado();
+        setInterval(cargarEstado, 30000);
+    </script>
 </body>
 </html>

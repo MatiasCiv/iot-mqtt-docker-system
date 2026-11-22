@@ -1,408 +1,386 @@
 <!DOCTYPE html>
 <html lang="es">
-
 <head>
     <meta charset="UTF-8">
-    <title>Recetas</title>
-
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cultivos y recetas</title>
     <style>
-        body {
-            font-family: Arial;
-            background: #0f172a;
-            color: white;
-            text-align: center;
-        }
-
-        h1 {
-            margin-top: 20px;
-        }
-
-        select, input {
-            padding: 8px;
-            margin: 5px;
-        }
-
-        button {
-            padding: 10px 20px;
-            margin: 10px;
-            border: none;
-            background: #22c55e;
-            color: white;
-            border-radius: 6px;
-            cursor: pointer;
-        }
-
-        /* Nuevo estilo para identificar los botones de eliminación */
-        .btn-borrar {
-            background: #ef4444;
-            padding: 6px 12px;
-            font-size: 14px;
-            margin-top: 8px;
-        }
-
-        .btn-borrar:hover {
-            background: #dc2626;
-        }
-
-        .bloque {
-            background: #1e293b;
-            margin: 10px auto;
-            padding: 10px;
-            width: 300px;
-            border-radius: 8px;
-        }
-        
-        .seccion-cultivos {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            margin-bottom: 20px;
-        }
+        body { font-family: Arial, sans-serif; background: #0f172a; color: white; text-align: center; margin: 0; padding: 20px; }
+        input, select, button { padding: 9px; margin: 5px; }
+        button { border: 0; border-radius: 6px; background: #22c55e; color: white; cursor: pointer; }
+        .delete { background: #ef4444; }
+        .panel { background: #1e293b; border-radius: 8px; margin: 12px auto; padding: 16px; max-width: 760px; }
+        .fields { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; }
+        .error { color: #fca5a5; min-height: 1.4em; }
+        .muted { color: #cbd5e1; }
+        .schedule { border-top: 1px solid #475569; margin-top: 10px; padding-top: 8px; }
+        a { color: #86efac; }
     </style>
 </head>
-
 <body>
+    <h1>Gestión de cultivos y recetas</h1>
+    <p><a href="/dispositivos.html">Configurar nodos, sensores y relés</a></p>
 
-<h1>📋 Gestión de Cultivos</h1>
+    <section class="panel">
+        <h2>Crear cultivo / zona de riego</h2>
+        <div class="fields">
+            <input id="cropName" maxlength="100" placeholder="Nombre del cultivo">
+            <select id="sensorSelect"></select>
+            <select id="relaySelect"></select>
+            <select id="strategySelect">
+                <option value="HUMEDAD">Riego por humedad</option>
+                <option value="PROGRAMADO">Riego programado</option>
+            </select>
+            <button onclick="crearCultivo()">Guardar cultivo</button>
+        </div>
+        <p class="muted">Cada cultivo usa un sensor de control opcional y un relé asignado. En modo programado, se puede omitir el sensor.</p>
+        <div id="createError" class="error"></div>
+    </section>
 
+    <section class="panel">
+        <h2>Cultivos configurados</h2>
+        <div id="cropList"></div>
+    </section>
 
-<h2>➕ Crear nuevo cultivo</h2>
+    <section class="panel">
+        <h2>Receta por etapas</h2>
+        <select id="cropSelect" onchange="cargarEtapas()"></select>
+        <button onclick="iniciarCultivo()">Reiniciar ciclo desde hoy</button>
+        <div id="stageList"></div>
+    </section>
 
-<input id="nombreCultivo" placeholder="Nombre cultivo">
-<input id="sensorCultivo" placeholder="Sensor (ESP32_001)">
-<input id="relayCultivo" placeholder="Relay (ej: 1)">
-<br>
-<button onclick="crearCultivo()">Guardar cultivo</button>
+    <section class="panel">
+        <h3>Añadir etapa al cultivo seleccionado</h3>
+        <div class="fields">
+            <input id="stageName" maxlength="100" placeholder="Nombre de la etapa">
+            <input id="stageDays" type="number" min="1" placeholder="Duración (días)">
+        </div>
+        <div id="humidityFields" class="fields">
+            <input id="humidityMin" type="number" min="0" max="100" step="0.1" placeholder="Humedad mínima (%)">
+            <input id="humidityMax" type="number" min="0" max="100" step="0.1" placeholder="Humedad máxima (%)">
+        </div>
+        <div class="fields">
+            <input id="temperatureMin" type="number" step="0.1" placeholder="Temperatura mín. (informativa)">
+            <input id="temperatureMax" type="number" step="0.1" placeholder="Temperatura máx. (informativa)">
+            <button onclick="crearEtapa()">Guardar etapa</button>
+        </div>
+        <div id="stageError" class="error"></div>
+    </section>
 
+    <script>
+        const dayNames = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
+        let nodes = [];
+        let crops = [];
 
-
-
-
-<!-- El contenedor que faltaba en tu HTML para que el script no se rompa -->
-<div id="listaCultivos"></div>
-
-
-<hr>
-
-<h2>🌱 Etapas</h2>
-
-<div class="seccion-cultivos">
-    <!-- SELECT CULTIVOS -->
-    <label for="cultivos">Selecciona un cultivo para ver sus etapas:</label>
-    <select id="cultivos" onchange="cargarEtapas()"></select>
-    <button onclick="iniciarCultivo()" style="background:#3b82f6;">
-    🔁 Reiniciar cultivo
-    </button>
-
-</div>
-
-<div id="listaEtapas"></div>
-
-<hr>
-
-<h3>➕ Añadir etapa</h3>
-
-<input id="nombreEtapa" placeholder="Nombre"><br>
-<input id="dias" placeholder="Duración días"><br>
-
-<input id="humMin" placeholder="Humedad min">
-<input id="humMax" placeholder="Humedad max"><br>
-
-<input id="tempMin" placeholder="Temp min">
-<input id="tempMax" placeholder="Temp max"><br>
-
-<button onclick="crearEtapa()">Guardar etapa</button>
-
-<script>
-
-// ✅ cargar cultivos
-async function cargarCultivos() {
-    try {
-        const res = await fetch("/cultivos");
-        const data = await res.json();
-
-        const select = document.getElementById("cultivos");
-        const cont = document.getElementById("listaCultivos");
-
-        select.innerHTML = "";
-        cont.innerHTML = "<h3>Lista Global de Cultivos</h3>";
-
-        data.forEach(c => {
-            // ✅ llenar selector
-            select.innerHTML += `
-                <option value="${c.id}">
-                    ${c.nombre}
-                </option>
-            `;
-            
-
-            // ✅ mostrar listado bonito con botón rojo de borrar
-            cont.innerHTML += `
-                <div class="bloque">
-                    
-                    🌱 <b>${c.nombre}</b> (${c.sensorId}) <br>
-                    🔌 Relay: ${c.relay}<br>
-                    📅 Inicio: ${new Date(c.fechaInicio).toLocaleDateString()}<br>
-
-                
-                    <button class="btn-borrar" onclick="borrarCultivo(${c.id})">❌ Borrar Cultivo</button>
-                </div>
-            `;
-
-
-            setTimeout(() => {
-                const divManual = document.getElementById(`manual-${c.id}`);
-
-                if (c.modo === "MANUAL") {
-                    divManual.style.display = "block";
-                } else {
-                    divManual.style.display = "none";
-                }
-            }, 0);
-        
-        });
-        
-
-
-        if (data.length > 0) {
-            cargarEtapas();
-        } else {
-            document.getElementById("listaEtapas").innerHTML = "<p>No hay cultivos disponibles.</p>";
-        }
-    } catch (error) {
-        console.error("Error al cargar cultivos:", error);
-    }
-}
-
-// ✅ cargar etapas
-async function cargarEtapas() {
-    try {
-        const cultivoId = document.getElementById("cultivos").value;
-        if (!cultivoId) return;
-
-        const res = await fetch(`/etapas/${cultivoId}`);
-        const data = await res.json();
-
-        const cont = document.getElementById("listaEtapas");
-        cont.innerHTML = "";
-
-        if (data.length === 0) {
-            cont.innerHTML = "<p>Este cultivo aún no tiene etapas configuradas.</p>";
-            return;
+        async function request(url, options) {
+            const response = await fetch(url, options);
+            const result = await response.json().catch(() => null);
+            if (!response.ok) {
+                throw new Error(result?.error || `Error HTTP ${response.status}`);
+            }
+            return result;
         }
 
-        data.forEach(e => {
-            cont.innerHTML += `
-                <div class="bloque">
-                    <b>${e.nombre}</b><br>
-                    📅 ${e.duracionDias} días<br>
-                    💧 ${e.humedadMin}% - ${e.humedadMax}%<br>
-                    🌡️ ${e.temperaturaMin}°C - ${e.temperaturaMax}°C<br>
-                    <button class="btn-borrar" onclick="borrarEtapa(${e.id})">❌ Borrar etapa</button>
-                </div>
-            `;
-        });
-    } catch (error) {
-        console.error("Error al cargar etapas:", error);
-    }
-}
+        function escapeHtml(value) {
+            return String(value ?? "").replace(/[&<>"']/g, character => ({
+                "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+            })[character]);
+        }
 
-// ✅ crear etapa
-async function crearEtapa() {
+        async function cargarDispositivos() {
+            nodes = await request("/nodos");
+            const sensors = nodes.flatMap(node => node.sensors.map(sensor => ({
+                ...sensor,
+                nodeName: node.name,
+                nodeAddress: node.address
+            })));
+            const relays = nodes.flatMap(node => node.relays.map(relay => ({
+                ...relay,
+                nodeName: node.name,
+                nodeAddress: node.address
+            })));
 
-    const cultivoId = document.getElementById("cultivos").value;
+            const sensorSelect = document.getElementById("sensorSelect");
+            sensorSelect.innerHTML = '<option value="">Sin sensor asociado</option>' +
+                sensors.map(sensor => `<option value="${sensor.deviceId}">${escapeHtml(sensor.nodeName)} · ${escapeHtml(sensor.name)} (canal ${sensor.channel})</option>`).join("");
 
-    const nombre = document.getElementById("nombreEtapa").value.trim();
-    const dias = document.getElementById("dias").value;
+            const relaySelect = document.getElementById("relaySelect");
+            relaySelect.innerHTML = '<option value="">Selecciona un relé</option>' +
+                relays.map(relay => `<option value="${relay.id}">${escapeHtml(relay.nodeName)} · ${escapeHtml(relay.name)} (canal ${relay.channel})</option>`).join("");
+        }
 
-    const humMin = document.getElementById("humMin").value;
-    const humMax = document.getElementById("humMax").value;
+        async function cargarCultivos() {
+            crops = await request("/cultivos");
+            const list = document.getElementById("cropList");
+            const select = document.getElementById("cropSelect");
+            const sensorById = new Map(nodes.flatMap(node =>
+                node.sensors.map(sensor => [sensor.deviceId, { ...sensor, nodeName: node.name }])
+            ));
+            const relayById = new Map(nodes.flatMap(node =>
+                node.relays.map(relay => [relay.id, { ...relay, nodeName: node.name }])
+            ));
+            list.replaceChildren();
+            const previousId = select.value;
+            select.innerHTML = "";
 
-    const tempMin = document.getElementById("tempMin").value;
-    const tempMax = document.getElementById("tempMax").value;
+            if (crops.length === 0) {
+                list.textContent = "No hay cultivos configurados.";
+                document.getElementById("stageList").textContent = "";
+                return;
+            }
 
-    // ✅ VALIDACIONES
+            for (const crop of crops) {
+                const sensor = sensorById.get(crop.sensorId);
+                const relay = relayById.get(crop.relayChannelId);
+                const sensorOptions = nodes.flatMap(node => node.sensors.map(item => `
+                    <option value="${escapeHtml(item.deviceId)}" ${item.deviceId === crop.sensorId ? "selected" : ""}>
+                        ${escapeHtml(node.name)} · ${escapeHtml(item.name)} (canal ${item.channel})
+                    </option>`)).join("");
+                const relayOptions = nodes.flatMap(node => node.relays.map(item => `
+                    <option value="${item.id}" ${item.id === crop.relayChannelId ? "selected" : ""}>
+                        ${escapeHtml(node.name)} · ${escapeHtml(item.name)} (canal ${item.channel})
+                    </option>`)).join("");
+                const panel = document.createElement("div");
+                panel.className = "panel";
+                panel.innerHTML = `
+                    <b>${escapeHtml(crop.nombre)}</b><br>
+                    Sensor: ${escapeHtml(sensor ? `${sensor.nodeName} / ${sensor.name}` : crop.sensorId || "Sin asociar")}
+                    · Relé: ${escapeHtml(relay ? `${relay.nodeName} / ${relay.name}` : crop.relay)}<br>
+                    Modo: ${escapeHtml(crop.modo)} · Estrategia: ${escapeHtml(crop.estrategiaRiego)}<br>
+                    <label>Sensor
+                        <select id="sensor-${crop.id}">
+                            <option value="">Sin sensor asociado</option>
+                            ${sensorOptions}
+                        </select>
+                    </label>
+                    <label>Relé
+                        <select id="relay-${crop.id}">
+                            <option value="">Selecciona un relé</option>
+                            ${relayOptions}
+                        </select>
+                    </label>
+                    <label>Estrategia
+                        <select id="strategy-${crop.id}">
+                            <option value="HUMEDAD" ${crop.estrategiaRiego === "HUMEDAD" ? "selected" : ""}>Humedad</option>
+                            <option value="PROGRAMADO" ${crop.estrategiaRiego === "PROGRAMADO" ? "selected" : ""}>Programado</option>
+                        </select>
+                    </label>
+                    <button onclick="actualizarConfiguracion(${crop.id})">Guardar asignación</button>
+                    <button class="delete" onclick="borrarCultivo(${crop.id})">Borrar cultivo</button>`;
+                list.appendChild(panel);
 
-    if (!cultivoId) {
-        alert("Selecciona un cultivo");
-        return;
-    }
+                const option = document.createElement("option");
+                option.value = crop.id;
+                option.textContent = crop.nombre;
+                select.appendChild(option);
+            }
 
-    if (!nombre) {
-        alert("El nombre de la etapa es obligatorio");
-        return;
-    }
+            select.value = crops.some(crop => String(crop.id) === previousId)
+                ? previousId
+                : String(crops[0].id);
+            actualizarCamposHumedad();
+            await cargarEtapas();
+        }
 
-    if (!dias || isNaN(dias) || parseInt(dias) <= 0) {
-        alert("Duración válida requerida");
-        return;
-    }
+        function cultivoSeleccionado() {
+            return crops.find(crop => String(crop.id) === document.getElementById("cropSelect").value);
+        }
 
-    if (!humMin || !humMax) {
-        alert("Completa humedad mínima y máxima");
-        return;
-    }
+        function actualizarCamposHumedad() {
+            const crop = cultivoSeleccionado();
+            document.getElementById("humidityFields").hidden = crop?.estrategiaRiego !== "HUMEDAD";
+        }
 
-    if (isNaN(humMin) || isNaN(humMax)) {
-        alert("Humedad debe ser numérica");
-        return;
-    }
+        async function actualizarConfiguracion(cropId) {
+            const strategy = document.getElementById(`strategy-${cropId}`).value;
+            const relayChannelId = Number(document.getElementById(`relay-${cropId}`).value);
+            if (!relayChannelId) {
+                alert("Selecciona un relé registrado.");
+                return;
+            }
 
-    if (parseFloat(humMin) > parseFloat(humMax)) {
-        alert("Humedad mínima no puede ser mayor que la máxima");
-        return;
-    }
+            try {
+                await request(`/cultivos/${cropId}/configuracion`, {
+                    method: "PUT",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        sensorId: document.getElementById(`sensor-${cropId}`).value,
+                        relayChannelId,
+                        estrategiaRiego: strategy
+                    })
+                });
+                await cargarCultivos();
+            } catch (error) {
+                alert(error.message);
+            }
+        }
 
-    if (!tempMin || !tempMax) {
-        alert("Completa temperatura mínima y máxima");
-        return;
-    }
+        async function crearCultivo() {
+            const error = document.getElementById("createError");
+            error.textContent = "";
+            const strategy = document.getElementById("strategySelect").value;
+            const sensorId = document.getElementById("sensorSelect").value;
+            const relayChannelId = Number(document.getElementById("relaySelect").value);
+            if (!document.getElementById("cropName").value.trim() || !relayChannelId ||
+                (strategy === "HUMEDAD" && !sensorId)) {
+                error.textContent = "Indica el nombre, el relé y, para riego por humedad, el sensor.";
+                return;
+            }
 
-    if (isNaN(tempMin) || isNaN(tempMax)) {
-        alert("Temperatura debe ser numérica");
-        return;
-    }
+            try {
+                await request("/cultivos", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        nombre: document.getElementById("cropName").value.trim(),
+                        sensorId,
+                        relayChannelId,
+                        estrategiaRiego: strategy
+                    })
+                });
+                document.getElementById("cropName").value = "";
+                await cargarCultivos();
+            } catch (exception) {
+                error.textContent = exception.message;
+            }
+        }
 
-    if (parseFloat(tempMin) > parseFloat(tempMax)) {
-        alert("Temperatura mínima no puede ser mayor que la máxima");
-        return;
-    }
+        async function cargarEtapas() {
+            actualizarCamposHumedad();
+            const crop = cultivoSeleccionado();
+            const container = document.getElementById("stageList");
+            container.replaceChildren();
+            if (!crop) return;
 
-    // ✅ CREACIÓN OBJETO
+            const stages = await request(`/etapas/${crop.id}`);
+            if (stages.length === 0) {
+                container.textContent = "Este cultivo aún no tiene etapas.";
+                return;
+            }
 
-    const etapa = {
-        cultivoId: parseInt(cultivoId),
-        nombre: nombre,
-        duracionDias: parseInt(dias),
-        humedadMin: parseFloat(humMin),
-        humedadMax: parseFloat(humMax),
-        temperaturaMin: parseFloat(tempMin),
-        temperaturaMax: parseFloat(tempMax)
-    };
+            for (const stage of stages) {
+                const schedules = crop.estrategiaRiego === "PROGRAMADO"
+                    ? await request(`/etapas/${stage.id}/horarios`)
+                    : [];
+                const panel = document.createElement("div");
+                panel.className = "panel";
+                const scheduleHtml = crop.estrategiaRiego === "PROGRAMADO"
+                    ? `<div class="schedule">
+                        <b>Horarios</b>
+                        ${schedules.length
+                            ? schedules.map(schedule => `<p>${dayNames[schedule.dayOfWeek]} · ${schedule.startTime} · ${schedule.durationMinutes} min
+                                <button class="delete" onclick="borrarHorario(${schedule.id})">Eliminar</button></p>`).join("")
+                            : "<p>Sin horarios para esta etapa.</p>"}
+                        <select id="day-${stage.id}">${dayNames.map((day, index) => `<option value="${index}">${day}</option>`).join("")}</select>
+                        <input id="time-${stage.id}" type="time" value="06:00">
+                        <input id="minutes-${stage.id}" type="number" min="1" max="180" value="5" aria-label="Duración en minutos">
+                        <button onclick="agregarHorario(${stage.id})">Añadir horario</button>
+                    </div>`
+                    : `<p>Humedad: ${stage.humedadMin}%–${stage.humedadMax}%</p>`;
 
-    await fetch("/etapas", {
-        method: "POST",
-        headers: {
-            "Content-Type": "application/json"
-        },
-        body: JSON.stringify(etapa)
-    });
+                panel.innerHTML = `
+                    <b>${escapeHtml(stage.nombre)}</b> · ${stage.duracionDias} días
+                    ${scheduleHtml}
+                    <button class="delete" onclick="borrarEtapa(${stage.id})">Eliminar etapa</button>`;
+                container.appendChild(panel);
+            }
+        }
 
-    // ✅ limpiar campos
-    document.getElementById("nombreEtapa").value = "";
-    document.getElementById("dias").value = "";
-    document.getElementById("humMin").value = "";
-    document.getElementById("humMax").value = "";
-    document.getElementById("tempMin").value = "";
-    document.getElementById("tempMax").value = "";
+        async function crearEtapa() {
+            const error = document.getElementById("stageError");
+            error.textContent = "";
+            const crop = cultivoSeleccionado();
+            const name = document.getElementById("stageName").value.trim();
+            const days = Number(document.getElementById("stageDays").value);
+            const minInput = document.getElementById("humidityMin").value;
+            const maxInput = document.getElementById("humidityMax").value;
+            const humidityMin = crop?.estrategiaRiego === "HUMEDAD" ? Number(minInput) : 0;
+            const humidityMax = crop?.estrategiaRiego === "HUMEDAD" ? Number(maxInput) : 100;
 
-    cargarEtapas();
-}
+            if (!crop || !name || !Number.isInteger(days) || days < 1 ||
+                (crop.estrategiaRiego === "HUMEDAD" &&
+                    (minInput === "" || maxInput === "" || humidityMin > humidityMax))) {
+                error.textContent = "Revisa nombre, duración y umbrales de humedad.";
+                return;
+            }
 
-// ✅ BORRAR CULTIVOS 
-async function borrarCultivo(id) {
-    if (!confirm("¿Seguro que quieres borrar este cultivo? Se perderán sus datos.")) return;
+            try {
+                await request("/etapas", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        cultivoId: crop.id,
+                        nombre: name,
+                        duracionDias: days,
+                        humedadMin: humidityMin,
+                        humedadMax: humidityMax,
+                        temperaturaMin: Number(document.getElementById("temperatureMin").value || 0),
+                        temperaturaMax: Number(document.getElementById("temperatureMax").value || 0)
+                    })
+                });
+                document.getElementById("stageName").value = "";
+                document.getElementById("stageDays").value = "";
+                document.getElementById("humidityMin").value = "";
+                document.getElementById("humidityMax").value = "";
+                await cargarEtapas();
+            } catch (exception) {
+                error.textContent = exception.message;
+            }
+        }
 
-    try {
-        await fetch(`/cultivos/${id}`, {
-            method: "DELETE"
-        });
-        cargarCultivos(); // Recarga la interfaz sin reiniciar toda la página web
-    } catch (error) {
-        console.error("Error al borrar cultivo:", error);
-    }
-}
+        async function agregarHorario(stageId) {
+            const error = document.getElementById("stageError");
+            error.textContent = "";
+            try {
+                await request(`/etapas/${stageId}/horarios`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        dayOfWeek: Number(document.getElementById(`day-${stageId}`).value),
+                        startTime: document.getElementById(`time-${stageId}`).value,
+                        durationMinutes: Number(document.getElementById(`minutes-${stageId}`).value)
+                    })
+                });
+                await cargarEtapas();
+            } catch (exception) {
+                error.textContent = exception.message;
+            }
+        }
 
+        async function borrarCultivo(id) {
+            if (!confirm("¿Seguro que quieres borrar este cultivo y sus etapas?")) return;
+            await request(`/cultivos/${id}`, { method: "DELETE" });
+            await cargarCultivos();
+        }
 
+        async function borrarEtapa(id) {
+            if (!confirm("¿Eliminar esta etapa y sus horarios?")) return;
+            await request(`/etapas/${id}`, { method: "DELETE" });
+            await cargarEtapas();
+        }
 
-// ✅ BORRAR ETAPA 
-async function borrarEtapa(id) {
-    if (!confirm("¿Seguro que quieres borrar esta etapa?")) return;
+        async function borrarHorario(id) {
+            await request(`/horarios/${id}`, { method: "DELETE" });
+            await cargarEtapas();
+        }
 
-    try {
-        await fetch(`/etapas/${id}`, {
-            method: "DELETE"
-        });
-        cargarEtapas();
-    } catch (error) {
-        console.error("Error al borrar etapa:", error);
-    }
-}
+        async function iniciarCultivo() {
+            const crop = cultivoSeleccionado();
+            if (!crop || !confirm("¿Reiniciar el cultivo desde hoy?")) return;
+            await request(`/cultivos/${crop.id}/iniciar`, { method: "POST" });
+            await cargarCultivos();
+        }
 
+        document.getElementById("cropSelect").addEventListener("change", actualizarCamposHumedad);
 
-
-// CREAR CULTIVOS
-
-
-async function crearCultivo() {
-    const nombre = document.getElementById("nombreCultivo").value;
-    const sensor = document.getElementById("sensorCultivo").value;
-    const relay = document.getElementById("relayCultivo").value;
-
-    
-    // ✅ VALIDACIONES
-    if (!nombre || !sensor || !relay) {
-        alert("Completa todos los campos");
-        return;
-    }
-
-
-    if (!nombre || !sensor) {
-        alert("Completa los campos");
-        return;
-    }
-
-    const cultivo = {
-        nombre: nombre,
-        sensorId: sensor,
-        relay: parseInt(relay)
-    };
-
-    await fetch("/cultivos", {
-        method: "POST",
-        headers: {
-            "Content-Type": "application/json"
-        },
-        body: JSON.stringify(cultivo)
-    });
-
-    // limpiar inputs
-    document.getElementById("nombreCultivo").value = "";
-    document.getElementById("sensorCultivo").value = "";
-    document.getElementById("relayCultivo").value = "";
-
-    // refrescar lista
-    cargarCultivos();
-}
-
-
-
-// INICIAR CULTIVO
-async function iniciarCultivo() {
-
-    const cultivoId = document.getElementById("cultivos").value;
-
-    if (!cultivoId) {
-        alert("Selecciona un cultivo");
-        return;
-    }
-
-    if (!confirm("¿Reiniciar el cultivo desde hoy?")) return;
-
-    await fetch(`/cultivos/${cultivoId}/iniciar`, {
-        method: "POST"
-    });
-
-    alert("Cultivo iniciado");
-
-    // refrescar datos
-    cargarCultivos();
-}
-
-// ✅ arranque inicial
-cargarCultivos();
-
-</script>
-
+        (async function inicializar() {
+            try {
+                await cargarDispositivos();
+                await cargarCultivos();
+            } catch (error) {
+                document.getElementById("createError").textContent = `No se pudieron cargar los datos: ${error.message}`;
+            }
+        })();
+    </script>
 </body>
 </html>

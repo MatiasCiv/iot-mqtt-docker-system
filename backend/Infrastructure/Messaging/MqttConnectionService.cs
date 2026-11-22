@@ -1,9 +1,11 @@
 using MQTTnet;
 using MQTTnet.Client;
+using MQTTnet.Exceptions;
+using System.Net.Sockets;
 
 namespace WebApplication1.Infrastructure.Messaging;
 
-public class MqttConnectionService : IHostedService
+public class MqttConnectionService : BackgroundService
 {
     private readonly IMqttClient _mqttClient;
     private readonly MqttMessageProcessor _messageProcessor;
@@ -22,7 +24,7 @@ public class MqttConnectionService : IHostedService
         _configuration = configuration;
     }
 
-    public async Task StartAsync(CancellationToken cancellationToken)
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var host = _configuration["Mqtt:Host"] ?? "localhost";
         var port = _configuration.GetValue("Mqtt:Port", 1883);
@@ -34,24 +36,59 @@ public class MqttConnectionService : IHostedService
         _mqttClient.ConnectedAsync += async _ =>
         {
             _logger.LogInformation("Connected to MQTT broker.");
-            await _mqttClient.SubscribeAsync("rs485/readings");
-            await _mqttClient.SubscribeAsync("rs485/status");
+            await _mqttClient.SubscribeAsync("rs485/readings", cancellationToken: stoppingToken);
+            await _mqttClient.SubscribeAsync("rs485/status", cancellationToken: stoppingToken);
             _logger.LogInformation("Subscribed to MQTT topics.");
         };
 
         _mqttClient.ApplicationMessageReceivedAsync += message =>
             _messageProcessor.ProcessAsync(message.ApplicationMessage.PayloadSegment);
 
-        try
+        _mqttClient.DisconnectedAsync += args =>
         {
-            await _mqttClient.ConnectAsync(options, cancellationToken);
-            _logger.LogInformation("Initial MQTT connection requested.");
-        }
-        catch (Exception exception)
+            if (args.Exception is not null)
+            {
+                _logger.LogWarning(args.Exception, "Disconnected from MQTT broker.");
+            }
+            return Task.CompletedTask;
+        };
+
+        while (!stoppingToken.IsCancellationRequested)
         {
-            _logger.LogWarning(exception, "Could not connect to MQTT broker at {Host}:{Port} during startup.", host, port);
+            if (!_mqttClient.IsConnected)
+            {
+                try
+                {
+                    await _mqttClient.ConnectAsync(options, stoppingToken);
+                }
+                catch (MqttCommunicationException exception)
+                {
+                    _logger.LogWarning(
+                        exception,
+                        "Could not connect to MQTT broker at {Host}:{Port}; retrying.",
+                        host,
+                        port);
+                }
+                catch (SocketException exception)
+                {
+                    _logger.LogWarning(
+                        exception,
+                        "Could not connect to MQTT broker at {Host}:{Port}; retrying.",
+                        host,
+                        port);
+                }
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
         }
     }
 
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        await base.StopAsync(cancellationToken);
+        if (_mqttClient.IsConnected)
+        {
+            await _mqttClient.DisconnectAsync(cancellationToken: cancellationToken);
+        }
+    }
 }

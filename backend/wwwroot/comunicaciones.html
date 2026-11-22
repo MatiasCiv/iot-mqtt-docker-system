@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Comunicaciones</title>
+    <style>
+        body { font-family: Arial, sans-serif; background: #0f172a; color: white; margin: 0; padding: 20px; }
+        main { max-width: 1000px; margin: auto; }
+        .panel { background: #1e293b; border-radius: 8px; margin: 12px 0; padding: 16px; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+        .card { background: #334155; border-radius: 8px; padding: 14px; }
+        .good { color: #86efac; }
+        .bad { color: #fca5a5; }
+        .unknown { color: #fde68a; }
+        button { padding: 10px 16px; border: 0; border-radius: 6px; background: #22c55e; color: white; cursor: pointer; }
+        button:disabled { opacity: 0.6; cursor: wait; }
+        a { color: #86efac; }
+        table { width: 100%; border-collapse: collapse; text-align: left; }
+        th, td { padding: 8px; border-bottom: 1px solid #475569; vertical-align: top; }
+        pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0; }
+        .muted { color: #cbd5e1; }
+        #testResult { min-height: 1.4em; }
+    </style>
+</head>
+<body>
+<main>
+    <h1>Comprobación de comunicaciones</h1>
+    <p><a href="/">Inicio</a> · <a href="/estado.html">Estado</a> · <a href="/dispositivos.html">Nodos</a></p>
+
+    <section class="panel">
+        <div class="grid">
+            <div class="card">
+                <h2>Backend</h2>
+                <b class="good">Disponible</b>
+            </div>
+            <div class="card">
+                <h2>Broker MQTT</h2>
+                <b id="mqttState" class="unknown">Comprobando…</b>
+            </div>
+            <div class="card">
+                <h2>Puente USB serie</h2>
+                <b id="bridgeState" class="unknown">Esperando estado…</b>
+                <p id="serialPort" class="muted">Puerto: —</p>
+                <p id="bridgeError" class="bad"></p>
+            </div>
+        </div>
+        <p class="muted">En Raspberry Pi, el dispositivo se configura con <code>SERIAL_DEVICE</code> en el entorno de Docker. Tras cambiarlo, recrea el servicio serie.</p>
+        <button id="testButton" onclick="probarComunicacion()">Probar gateway y nodos</button>
+        <p id="testResult" role="status"></p>
+    </section>
+
+    <section class="panel">
+        <h2>Flujo reciente</h2>
+        <p class="muted">Últimos eventos MQTT observados por el backend. La prueba consulta el gateway y los nodos registrados; no acciona relés.</p>
+        <div id="events">Cargando eventos…</div>
+    </section>
+</main>
+
+<script>
+    async function request(url, options) {
+        const response = await fetch(url, options);
+        const result = await response.json().catch(() => null);
+        if (!response.ok) {
+            throw new Error(result?.detail || result?.error || `Error HTTP ${response.status}`);
+        }
+        return result;
+    }
+
+    function escapeHtml(value) {
+        return String(value ?? "").replace(/[&<>"']/g, character => ({
+            "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+        })[character]);
+    }
+
+    function setState(element, value, goodText, badText) {
+        element.className = value === true ? "good" : value === false ? "bad" : "unknown";
+        element.textContent = value === true ? goodText : value === false ? badText : "Sin información";
+    }
+
+    async function cargarEstado() {
+        try {
+            const snapshot = await request("/communications/status");
+            setState(document.getElementById("mqttState"), snapshot.brokerConnected, "Conectado", "Desconectado");
+
+            const bridge = snapshot.serialBridge;
+            setState(
+                document.getElementById("bridgeState"),
+                bridge?.connected ?? null,
+                "Conectado",
+                "Desconectado");
+            document.getElementById("serialPort").textContent = bridge
+                ? `Puerto: ${bridge.port || "desconocido"} · ${bridge.baudRate || "?"} baudios · última actualización ${new Date(bridge.lastUpdate).toLocaleString()}`
+                : "Puerto: aún no informado por serial-service";
+            document.getElementById("bridgeError").textContent = bridge?.error || "";
+
+            const events = document.getElementById("events");
+            if (!snapshot.recentEvents?.length) {
+                events.textContent = "Todavía no hay tráfico recibido por MQTT.";
+                return;
+            }
+
+            events.innerHTML = `
+                <table>
+                    <thead><tr><th>Hora</th><th>Tipo</th><th>Evento / payload</th></tr></thead>
+                    <tbody>${snapshot.recentEvents.map(event => `
+                        <tr>
+                            <td>${escapeHtml(new Date(event.timestamp).toLocaleString())}</td>
+                            <td>${escapeHtml(event.category)}</td>
+                            <td>
+                                ${escapeHtml(event.summary)}
+                                ${event.payload ? `<details><summary>Ver JSON</summary><pre>${escapeHtml(event.payload)}</pre></details>` : ""}
+                            </td>
+                        </tr>`).join("")}</tbody>
+                </table>`;
+        } catch (error) {
+            document.getElementById("mqttState").textContent = "No se pudo consultar";
+            document.getElementById("mqttState").className = "bad";
+            document.getElementById("events").textContent = error.message;
+        }
+    }
+
+    async function probarComunicacion() {
+        const button = document.getElementById("testButton");
+        const result = document.getElementById("testResult");
+        button.disabled = true;
+        result.textContent = "Enviando prueba sin accionar relés…";
+        try {
+            const response = await request("/communications/test", { method: "POST" });
+            result.textContent = `${response.message} Nodos consultados: ${response.nodeAddresses.length}.`;
+            setTimeout(cargarEstado, 500);
+        } catch (error) {
+            result.textContent = error.message;
+        } finally {
+            button.disabled = false;
+        }
+    }
+
+    cargarEstado();
+    setInterval(cargarEstado, 2000);
+</script>
+</body>
+</html>

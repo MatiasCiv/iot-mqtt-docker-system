@@ -1,0 +1,90 @@
+FIRMWARE MEGA 2560 + MINI ATMEGA328P
+
+Archivos
+- mega_gateway/mega_gateway.ino: pasarela USB serie <-> maestro Modbus RTU.
+- nano_node/nano_node.ino: esclavo Modbus RTU, 6 sensores analogicos y 10
+  canales de rele.
+- platformio.ini: entornos Mega 2560, Nano 16 MHz y Mini 8 MHz.
+- src/main.cpp: selecciona el firmware segun la placa de PlatformIO.
+- ../CONEXIONES_PINES_MEGA_NANO.txt: propuesta de cableado y mapa Modbus.
+
+Para compilar desde la carpeta firmware:
+
+```powershell
+platformio run -e mega_gateway
+platformio run -e nano_16mhz
+platformio run -e nano_8mhz
+```
+
+ENLACES Y LIMITES
+- PC <-> Mega por USB serie: 115200 baudios, 8N1, JSON UTF-8 terminado en LF.
+- Mega <-> Nano por RS-485: Modbus RTU, 9600 baudios, 8N1.
+- El gateway escanea direcciones 1..247 y mantiene hasta 32 nodos activos.
+- Canales por Nano: sensores 1..6; reles 1..10.
+- ACTIVE_SENSOR_MASK usa un bit por sensor (bit 0 = canal 1). Por defecto solo
+  el canal 1 esta activo; cambia a 0x3F solo si los seis sensores estan
+  conectados. Los canales inactivos no se publican, evitando lecturas flotantes
+  y trafico innecesario.
+- Sensores: el Nano lee y filtra cada entrada cada 500 ms. El gateway publica
+  una linea por sensor activo cada vez que consulta el nodo (10 segundos minimo
+  por nodo). Las consultas se escalonan en ranuras de 250 ms para limitar el
+  uso del bus y del enlace USB.
+- Los estados de rele se publican al cambiar y como heartbeat cada 10 segundos.
+
+PREPARAR CADA NANO
+1. Verifica la tension logica de la placa Mini y que el transceptor RS-485 sea
+   compatible con ella.
+2. En nano_node.ino, define MODBUS_ADDRESS con una direccion unica 1..247 para
+   ese nodo. La direccion predeterminada es 1.
+3. Calibra cada canal editando SENSOR_DRY_RAW y SENSOR_WET_RAW. Mide los valores
+   ADC del sensor v1.2 en suelo seco y humedo; no uses los valores de ejemplo
+   como calibracion final. La formula admite que la lectura suba o baje al
+   humedecerse.
+4. Mantiene ENABLE_RELAY_OUTPUTS en 0 mientras la polaridad del modulo sea
+   desconocida. Las salidas quedan como entradas y las escrituras Modbus se
+   rechazan; no se activaran reles por accidente.
+5. Solo tras verificar la placa sin carga, cambia ENABLE_RELAY_OUTPUTS a 1,
+   RELAY_POLARITY_CONFIRMED a 1 y RELAY_ACTIVE_LOW a la polaridad real.
+6. Desconecta RO/DI del transceptor al cargar el firmware, porque D0/D1 tambien
+   pertenecen al UART del bootloader USB. Vuelve a conectarlos tras cargar.
+
+PREPARAR EL MEGA
+1. Carga mega_gateway.ino en el Arduino Mega 2560.
+2. Conecta el transceptor RS-485 a Serial1 y al pin DE/RE del mapa de pines.
+3. Conecta el Mega al host por USB. Cierra el Monitor Serie antes de iniciar
+   serial-service, ya que ambos procesos no pueden abrir el mismo puerto a la
+   vez.
+
+MAPA DE REGISTROS MODBUS
+- 0..5: humedad del suelo en porcentaje x10 (0..1000).
+- 6..11: lectura ADC bruta (0..1023).
+- 12..21: estado de rele 1..10 (0=OFF, 1=ON).
+- 22..31: apagado automatico de rele 1..10 en segundos.
+- 32: version de protocolo (1); 33: sensores (6); 34: reles (10);
+  35: salidas habilitadas (0/1); 36: mascara de sensores activos (bits 0..5).
+- Funcion 0x03 lee holding registers; funcion 0x06 escribe un register.
+- El gateway escribe el temporizador antes de activar el rele. El Nano mantiene
+  el apagado local aunque se pierda la comunicacion. Los comandos sin duracion
+  dejan el rele encendido hasta recibir un OFF.
+
+DATOS Y PRUEBA DE COMUNICACIONES
+- Sin sensor de temperatura, el Mega publica temperatura null y
+  temperaturaDisponible=false; el backend conserva la humedad y muestra que no
+  hay lectura de temperatura.
+- El backend recibe lecturas en rs485/readings y estados/diagnosticos en
+  rs485/status. Las ordenes llegan por rs485/commands.
+- Abre /comunicaciones.html para comprobar MQTT, el estado del puente serie y
+  el flujo recibido. El boton de prueba comprueba el gateway y los nodos
+  registrados sin cambiar estados de reles.
+- En Raspberry Pi con Docker, configura SERIAL_DEVICE (por ejemplo
+  /dev/ttyACM0) y SERIAL_BAUDRATE=115200 en .env; despues recrea el servicio
+  serial-service. El mapeo de dispositivos Docker no se puede cambiar en
+  caliente desde el navegador.
+
+PRUEBA ANTES DE RIEGO REAL
+- Usa una fuente apropiada y deja las valvulas/cargas desconectadas.
+- Comprueba el ADC y calibra cada sensor.
+- Verifica que todos los reles permanecen apagados durante arranque, reinicio,
+  perdida de MQTT y perdida del bus.
+- Confirma la polaridad activa antes de habilitar los reles.
+- Prueba primero un solo Nano, un sensor y una salida de rele sin carga.

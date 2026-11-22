@@ -1,0 +1,168 @@
+PROPUESTA DE CONEXIONES: MEGA 2560 + NODOS NANO + RS-485
+
+Estado: propuesta basada en los datos confirmados; verificarla con las placas
+reales antes de conectar cargas.
+La polaridad activa del modulo de reles sigue sin conocerse. El firmware deja
+las salidas de reles deshabilitadas hasta que se confirme esa polaridad.
+
+SUPOSICIONES DE ESTA PROPUESTA
+- Mega 2560 y placa Mini ATmega328P; la tension de la placa Mini no esta
+  confirmada y debe verificarse (hay variantes de 3.3 V y 5 V).
+- Un transceptor RS-485 half-duplex compatible con la tension logica de la
+  placa correspondiente en el Mega y otro en
+  cada Nano. El modulo del usuario esta marcado TTL to RS485 y tiene VCC, GND,
+  A, B, DI, DE, RE y RO; confirmar sus tensiones antes de conectarlo.
+- Hasta 6 sensores analogicos de humedad de suelo y hasta 10 salidas de rele
+  por Nano. Los sensores usan A0-A5; las salidas usan D3-D12.
+- Por seguridad, solo el canal 1 viene activado en `ACTIVE_SENSOR_MASK`; activa
+  los bits de los sensores realmente conectados para evitar lecturas flotantes
+  en entradas vacias. `0x3F` activa los seis canales.
+- No se ha indicado sensor de temperatura. La lectura publicada marcara la
+  temperatura como no disponible; la humedad es la medida analogica de suelo.
+- Bus Modbus RTU a 9600 baudios, 8N1. Cada Nano tiene una direccion unica.
+- El Mega se conecta al PC por USB. El PC usa el puerto COM del Mega; los Nano
+  no se conectan individualmente al PC durante el funcionamiento normal.
+
+1. PC A MEGA POR USB
+
+PC/USB                       Mega 2560
+USB del PC -----------------> USB del Mega
+
+El servicio serial-service habla con el Mega por el puerto serie a 115200
+baudios. El Mega usa Serial para este enlace y Serial1 a 9600 baudios para el
+bus RS-485.
+No conectes el servicio del PC a los puertos RS-485 A/B.
+
+2. TRANSCEPTOR RS-485 DEL MEGA
+
+Modulo RS-485               Mega 2560
+VCC -----------------------> 5V
+GND -----------------------> GND
+RO  -----------------------> RX1 / pin 19
+DI  <----------------------- TX1 / pin 18
+DE y /RE unidos -----------> pin digital 2
+
+El firmware debe poner DE alto para transmitir y bajo para recibir. Verifica
+la serigrafia del modulo: algunos modulos nombran los pines de forma distinta.
+
+3. CADA TRANSCEPTOR RS-485 DE NANO
+
+Modulo RS-485               Mini ATmega328P
+VCC -----------------------> alimentacion admitida por el modulo
+GND -----------------------> GND
+RO  -----------------------> RX / D0
+DI  <----------------------- TX / D1
+DE y /RE unidos -----------> pin digital 2
+
+D0/D1 son tambien el puerto USB/bootloader del Nano. Para cargar firmware,
+desconecta temporalmente RO/DI del Nano o desconecta el transceptor; vuelve a
+conectarlo despues de programar. No conectes varios Nanos al USB del mismo PC
+como parte del bus de campo.
+
+4. CABLEADO DEL BUS RS-485
+
+Mega A --------------------- A de cada Nano
+Mega B --------------------- B de cada Nano
+Mega GND ------------------ GND de referencia de cada Nano
+
+- Cablea el bus en linea (daisy-chain), no como estrella; deja las derivaciones
+  cortas.
+- Coloca terminacion de 120 ohmios solo en los dos extremos fisicos del bus.
+- Usa una sola red de polarizacion/bias en el bus.
+- Las etiquetas A/B pueden estar invertidas entre fabricantes. Consulta las
+  hojas de datos; si no hay comunicacion, verifica polaridad antes de cambiar
+  el firmware.
+- No unas la alimentacion de los reles al cable A/B.
+
+5. SENSORES PROPUESTOS POR NANO
+
+Sensor de humedad v1.2          Nano
+VCC ---------------------------> VCC admitida por el sensor (ver placa)
+GND ---------------------------> GND
+AO del sensor 1 ---------------> A0
+AO del sensor 2 ---------------> A1
+AO del sensor 3 ---------------> A2
+AO del sensor 4 ---------------> A3
+AO del sensor 5 ---------------> A4
+AO del sensor 6 ---------------> A5
+
+Usa AO, no DO, para obtener un valor graduado. La conversion a porcentaje
+requiere calibrar cada sensor en suelo seco y humedo. No conectes una salida
+analogica que pueda superar VCC del Nano.
+
+6. MODULO DE RELES PROPUESTO POR NANO
+
+Entrada rele 1 ----------------> D3
+Entrada rele 2 ----------------> D4
+Entrada rele 3 ----------------> D5
+Entrada rele 4 ----------------> D6
+Entrada rele 5 ----------------> D7
+Entrada rele 6 ----------------> D8
+Entrada rele 7 ----------------> D9
+Entrada rele 8 ----------------> D10
+Entrada rele 9 ----------------> D11
+Entrada rele 10 ---------------> D12
+GND logica del modulo ---------> GND del Nano (si el fabricante lo requiere)
+Alimentacion de bobinas -------> fuente adecuada al modulo
+
+No alimentes las bobinas de los reles desde el pin 5V del Nano. El firmware
+definitivo debe configurar un nivel inactivo seguro antes de habilitar cada
+salida. Hay modulos activos en LOW y otros activos en HIGH; no se puede asumir
+cual es el nivel seguro sin conocer el modelo. Mantén las cargas desconectadas
+durante la primera prueba.
+
+7. DIRECCIONES Y CANALES
+
+- Asigna una direccion Modbus distinta a cada Nano (por ejemplo 1, 2, 3...).
+- Dentro de cada Nano, los sensores usan canales 1..6 y los reles 1..10 en el
+  orden de pines indicado arriba.
+- El pin D13 queda libre para el LED integrado/diagnostico; no se usa como
+  salida de rele.
+- La asignacion cultivo -> sensor -> rele la mantiene la aplicacion; el Nano
+  solo informa los sensores y aplica las ordenes recibidas para sus canales.
+- El Mega detecta direcciones Modbus 1..247 y admite hasta 32 nodos activos.
+- Los sensores se actualizan en el Nano cada 500 ms. El Mega consulta los
+  nodos de forma escalonada (una transaccion por ranura de 250 ms, con un
+  minimo de 10 segundos entre consultas del mismo nodo), para evitar llenar el
+  enlace USB/MQTT con mensajes innecesarios.
+
+MAPA MODBUS RTU (holding registers, funcion 0x03; escritura 0x06)
+
+Direccion       Contenido
+0..5            Humedad de suelo, porcentaje x10 (0..1000), canales 1..6
+6..11           ADC bruto (0..1023), canales 1..6
+12..21          Estado de rele (0=OFF, 1=ON), canales 1..10
+22..31          Apagado automatico en segundos, canales 1..10
+32              Version de protocolo (1)
+33              Numero de canales de sensor (6)
+34              Numero de canales de rele (10)
+35              Salidas de rele habilitadas (0/1)
+36              Mascara de sensores activos (bits 0..5)
+
+Los registros 12..21 y 22..31 se escriben por canal. El Mega configura primero
+el tiempo de apagado y despues escribe el estado del rele. El Nano aplica el
+temporizador localmente como proteccion ante la perdida de la app o del enlace.
+Las salidas permanecen deshabilitadas hasta que `ENABLE_RELAY_OUTPUTS` y la
+polaridad verificada se configuren en el sketch Nano.
+
+El Mega publica por USB una lectura JSON por sensor, con humedad calibrada y
+ADC bruto. Como no se ha indicado sensor de temperatura, publica
+`"temperatura":null` y `"temperaturaDisponible":false`. La calibracion seco/
+humedo se configura por canal en `nano_node.ino`; los valores iniciales son
+provisionales y no deben tomarse como calibracion de campo.
+
+8. ALIMENTACION Y PRUEBA SEGURA
+
+- Usa una fuente regulada adecuada para Nanos, transceptores y modulos de rele.
+- Une las referencias GND de la logica cuando lo requiera el transceptor; evita
+  que la corriente de bobinas o valvulas circule por la masa de senal.
+- Antes de conectar una valvula, prueba con el contacto del rele sin carga y
+  comprueba con un multimetro que el rele permanece apagado durante arranque,
+  reinicio y perdida de comunicacion.
+- Verifica tensiones, polaridad y la hoja de datos de cada modulo. No conectes
+  tension de red en la protoboard ni durante estas pruebas.
+
+PENDIENTE DE CONFIRMAR ANTES DE HABILITAR RIEGO REAL
+- Tension de la placa Mini y compatibilidad electrica de los transceptores.
+- Nivel activo de los reles y calibracion seco/humedo de cada sensor.
+- Direcciones Modbus configuradas en cada Nano.

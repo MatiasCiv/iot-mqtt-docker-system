@@ -1,0 +1,252 @@
+// TEMPORARY TEST SKETCH FOR ARDUINO MEGA 2560
+// Copy this code into a new Arduino IDE sketch (.ino) and upload it to the Mega.
+// It simulates node 1, sensor channel 1, and relay channel 1 over USB serial.
+// It does not configure or drive any physical relay pins and does not use Modbus RTU.
+//
+// For the current app configuration, use an AUTO + HUMEDAD crop assigned to
+// node address 1 / sensor channel 1 / relay channel 1, with stage thresholds
+// around 40-60% humidity. Start the backend and serial-service on the Mega COM port.
+// Close Arduino IDE Serial Monitor before starting serial-service.
+
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+const int NODE_ADDRESS = 1;
+const int SENSOR_CHANNEL = 1;
+const int RELAY_CHANNEL = 1;
+
+const unsigned long READING_INTERVAL_MS = 2000;
+const unsigned long STATUS_INTERVAL_MS = 10000;
+
+const float HUMIDITY_FLOOR = 25.0f;
+const float HUMIDITY_CEILING = 75.0f;
+
+char inputLine[160];
+size_t inputLength = 0;
+bool discardInputLine = false;
+bool simulatedRelayOn = false;
+
+float simulatedHumidity = 30.0f;
+unsigned long lastReadingAt = 0;
+unsigned long lastStatusAt = 0;
+
+bool readJsonInteger(const char *json, const char *key, int &value)
+{
+    char field[32];
+    snprintf(field, sizeof(field), "\"%s\"", key);
+
+    const char *keyPosition = strstr(json, field);
+    if (keyPosition == nullptr)
+    {
+        return false;
+    }
+
+    const char *colon = strchr(keyPosition + strlen(field), ':');
+    if (colon == nullptr)
+    {
+        return false;
+    }
+
+    const char *valueStart = colon + 1;
+    while (*valueStart != '\0' && isspace((unsigned char)*valueStart))
+    {
+        valueStart++;
+    }
+
+    char *valueEnd = nullptr;
+    long parsedValue = strtol(valueStart, &valueEnd, 10);
+    if (valueEnd == valueStart)
+    {
+        return false;
+    }
+
+    value = (int)parsedValue;
+    return true;
+}
+
+bool readJsonString(const char *json, const char *key, char *value, size_t valueSize)
+{
+    char field[32];
+    snprintf(field, sizeof(field), "\"%s\"", key);
+
+    const char *keyPosition = strstr(json, field);
+    if (keyPosition == nullptr)
+    {
+        return false;
+    }
+
+    const char *colon = strchr(keyPosition + strlen(field), ':');
+    if (colon == nullptr)
+    {
+        return false;
+    }
+
+    const char *valueStart = strchr(colon + 1, '"');
+    if (valueStart == nullptr)
+    {
+        return false;
+    }
+    valueStart++;
+
+    const char *valueEnd = strchr(valueStart, '"');
+    if (valueEnd == nullptr)
+    {
+        return false;
+    }
+
+    size_t length = (size_t)(valueEnd - valueStart);
+    if (length >= valueSize)
+    {
+        return false;
+    }
+
+    memcpy(value, valueStart, length);
+    value[length] = '\0';
+    return true;
+}
+
+void publishRelayStatus()
+{
+    Serial.print(F("{\"nodeAddress\":"));
+    Serial.print(NODE_ADDRESS);
+    Serial.print(F(",\"relay\":"));
+    Serial.print(RELAY_CHANNEL);
+    Serial.print(F(",\"status\":\""));
+    Serial.print(simulatedRelayOn ? F("ON") : F("OFF"));
+    Serial.println(F("\"}"));
+}
+
+void processCommand(const char *json)
+{
+    int nodeAddress;
+    int relayChannel;
+    char action[8];
+
+    if (!readJsonInteger(json, "nodeAddress", nodeAddress))
+    {
+        return;
+    }
+
+    if (!readJsonInteger(json, "relayChannel", relayChannel) &&
+        !readJsonInteger(json, "relay", relayChannel))
+    {
+        return;
+    }
+
+    if (!readJsonString(json, "action", action, sizeof(action)) ||
+        nodeAddress != NODE_ADDRESS ||
+        relayChannel != RELAY_CHANNEL)
+    {
+        return;
+    }
+
+    if (strcmp(action, "ON") == 0)
+    {
+        simulatedRelayOn = true;
+    }
+    else if (strcmp(action, "OFF") == 0)
+    {
+        simulatedRelayOn = false;
+    }
+    else
+    {
+        return;
+    }
+
+    publishRelayStatus();
+    lastStatusAt = millis();
+}
+
+void readSerialCommands()
+{
+    while (Serial.available() > 0)
+    {
+        char character = (char)Serial.read();
+        if (character == '\r')
+        {
+            continue;
+        }
+
+        if (character == '\n')
+        {
+            if (!discardInputLine && inputLength > 0)
+            {
+                inputLine[inputLength] = '\0';
+                processCommand(inputLine);
+            }
+
+            inputLength = 0;
+            discardInputLine = false;
+            continue;
+        }
+
+        if (!discardInputLine)
+        {
+            if (inputLength < sizeof(inputLine) - 1)
+            {
+                inputLine[inputLength++] = character;
+            }
+            else
+            {
+                inputLength = 0;
+                discardInputLine = true;
+            }
+        }
+    }
+}
+
+void publishSensorReading()
+{
+    float humidityChange = simulatedRelayOn ? 3.0f : -3.0f;
+    float humidityNoise = random(-10, 11) / 10.0f;
+    simulatedHumidity += humidityChange + humidityNoise;
+
+    if (simulatedHumidity < HUMIDITY_FLOOR)
+    {
+        simulatedHumidity = HUMIDITY_FLOOR;
+    }
+    else if (simulatedHumidity > HUMIDITY_CEILING)
+    {
+        simulatedHumidity = HUMIDITY_CEILING;
+    }
+
+    float temperature = random(310, 351) / 10.0f;
+
+    Serial.print(F("{\"nodeAddress\":"));
+    Serial.print(NODE_ADDRESS);
+    Serial.print(F(",\"sensorChannel\":"));
+    Serial.print(SENSOR_CHANNEL);
+    Serial.print(F(",\"temperatura\":"));
+    Serial.print(temperature, 1);
+    Serial.print(F(",\"humedad\":"));
+    Serial.print(simulatedHumidity, 1);
+    Serial.println(F("}"));
+}
+
+void setup()
+{
+    Serial.begin(9600);
+    randomSeed(analogRead(A0));
+    lastReadingAt = millis();
+    lastStatusAt = millis();
+}
+
+void loop()
+{
+    readSerialCommands();
+
+    unsigned long now = millis();
+    if (now - lastReadingAt >= READING_INTERVAL_MS)
+    {
+        lastReadingAt = now;
+        publishSensorReading();
+    }
+
+    if (now - lastStatusAt >= STATUS_INTERVAL_MS)
+    {
+        lastStatusAt = now;
+        publishRelayStatus();
+    }
+}

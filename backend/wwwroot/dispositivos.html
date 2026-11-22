@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nodos y canales</title>
+    <style>
+        body { font-family: Arial, sans-serif; background: #0f172a; color: white; text-align: center; margin: 0; padding: 20px; }
+        input, button { padding: 9px; margin: 5px; }
+        button { border: 0; border-radius: 6px; background: #22c55e; color: white; cursor: pointer; }
+        .panel { background: #1e293b; border-radius: 8px; margin: 12px auto; padding: 16px; max-width: 760px; }
+        .node { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+        .channel-list { text-align: left; }
+        .error { color: #fca5a5; min-height: 1.4em; }
+    </style>
+</head>
+<body>
+    <h1>Configuración de nodos Modbus</h1>
+    <p>Registra cada Nano (máximo 32 nodos), hasta 6 sensores de humedad y hasta 10 relés por nodo. <a href="/comunicaciones.html">Comprobar comunicaciones</a></p>
+
+    <section class="panel">
+        <h2>Nuevo nodo</h2>
+        <input id="nodeName" maxlength="80" placeholder="Nombre (por ejemplo, Nodo 1)">
+        <input id="nodeAddress" type="number" min="1" max="247" placeholder="Dirección Modbus (1–247)">
+        <button onclick="crearNodo()">Guardar nodo</button>
+        <div id="errorNode" class="error"></div>
+    </section>
+
+    <div id="nodes"></div>
+
+    <script>
+        let nodes = [];
+
+        async function request(url, options) {
+            const response = await fetch(url, options);
+            const result = await response.json().catch(() => null);
+            if (!response.ok) {
+                throw new Error(result?.error || `Error HTTP ${response.status}`);
+            }
+            return result;
+        }
+
+        function escapeHtml(value) {
+            return String(value).replace(/[&<>"']/g, character => ({
+                "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+            })[character]);
+        }
+
+        async function cargarNodos() {
+            nodes = await request("/nodos");
+            const container = document.getElementById("nodes");
+            container.replaceChildren();
+
+            if (nodes.length === 0) {
+                container.innerHTML = "<p>Aún no hay nodos configurados.</p>";
+                return;
+            }
+
+            for (const node of nodes) {
+                const section = document.createElement("section");
+                section.className = "panel";
+                section.innerHTML = `
+                    <h2>${escapeHtml(node.name)} — dirección Modbus ${node.address}</h2>
+                    <button onclick="editarNodo(${node.id})">Editar nodo</button>
+                    <div class="node">
+                        <form onsubmit="agregarCanal(event, ${node.id}, 'sensores')">
+                            <h3>Añadir sensor</h3>
+                            <input name="channel" type="number" min="1" max="6" required placeholder="Canal 1–6">
+                            <input name="name" maxlength="80" required placeholder="Nombre (Humedad bancal A)">
+                            <button type="submit">Guardar sensor</button>
+                        </form>
+                        <form onsubmit="agregarCanal(event, ${node.id}, 'reles')">
+                            <h3>Añadir relé</h3>
+                            <input name="channel" type="number" min="1" max="10" required placeholder="Canal 1–10">
+                            <input name="name" maxlength="80" required placeholder="Nombre (Riego bancal A)">
+                            <button type="submit">Guardar relé</button>
+                        </form>
+                    </div>
+                    <div class="node">
+                        <div class="channel-list">
+                            <h3>Sensores</h3>
+                            ${node.sensors.length
+                                ? node.sensors.map(sensor => `<p>${escapeHtml(sensor.name)} — canal ${sensor.channel}
+                                    <button onclick="editarSensor(${node.id}, ${sensor.id})">Editar</button>
+                                    <button onclick="borrarSensor(${node.id}, ${sensor.id})">Eliminar</button></p>`).join("")
+                                : "<p>Sin sensores registrados.</p>"}
+                        </div>
+                        <div class="channel-list">
+                            <h3>Relés</h3>
+                            ${node.relays.length
+                                ? node.relays.map(relay => `<p>${escapeHtml(relay.name)} — canal ${relay.channel}
+                                    <button onclick="editarRele(${node.id}, ${relay.id})">Editar</button>
+                                    <button onclick="borrarRele(${node.id}, ${relay.id})">Eliminar</button></p>`).join("")
+                                : "<p>Sin relés registrados.</p>"}
+                        </div>
+                    </div>
+                    <div class="error" id="error-${node.id}"></div>`;
+                container.appendChild(section);
+            }
+        }
+
+        async function crearNodo() {
+            const error = document.getElementById("errorNode");
+            error.textContent = "";
+            try {
+                await request("/nodos", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        name: document.getElementById("nodeName").value.trim(),
+                        address: Number(document.getElementById("nodeAddress").value)
+                    })
+                });
+                document.getElementById("nodeName").value = "";
+                document.getElementById("nodeAddress").value = "";
+                await cargarNodos();
+            } catch (exception) {
+                error.textContent = exception.message;
+            }
+        }
+
+        async function editarNodo(nodeId) {
+            const node = nodes.find(item => item.id === nodeId);
+            if (!node) return;
+            const name = prompt("Nombre del nodo:", node.name);
+            if (name === null) return;
+            const address = prompt("Dirección Modbus (1–247):", node.address);
+            if (address === null) return;
+
+            try {
+                await request(`/nodos/${nodeId}`, {
+                    method: "PUT",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ name: name.trim(), address: Number(address) })
+                });
+                await cargarNodos();
+            } catch (exception) {
+                document.getElementById(`error-${nodeId}`).textContent = exception.message;
+            }
+        }
+
+        async function editarSensor(nodeId, sensorId) {
+            const node = nodes.find(item => item.id === nodeId);
+            const sensor = node?.sensors.find(item => item.id === sensorId);
+            if (!sensor) return;
+            const name = prompt("Nombre del sensor:", sensor.name);
+            if (name === null) return;
+            const channel = prompt("Canal del sensor (1–6):", sensor.channel);
+            if (channel === null) return;
+
+            await guardarEdicionCanal(`/nodos/${nodeId}/sensores/${sensorId}`, nodeId, name, channel);
+        }
+
+        async function editarRele(nodeId, relayId) {
+            const node = nodes.find(item => item.id === nodeId);
+            const relay = node?.relays.find(item => item.id === relayId);
+            if (!relay) return;
+            const name = prompt("Nombre del relé:", relay.name);
+            if (name === null) return;
+            const channel = prompt("Canal del relé (1–10):", relay.channel);
+            if (channel === null) return;
+
+            await guardarEdicionCanal(`/nodos/${nodeId}/reles/${relayId}`, nodeId, name, channel);
+        }
+
+        async function guardarEdicionCanal(url, nodeId, name, channel) {
+            try {
+                await request(url, {
+                    method: "PUT",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ name: name.trim(), channel: Number(channel) })
+                });
+                await cargarNodos();
+            } catch (exception) {
+                document.getElementById(`error-${nodeId}`).textContent = exception.message;
+            }
+        }
+
+        async function borrarSensor(nodeId, sensorId) {
+            if (!confirm("¿Eliminar este sensor? Solo se permite si ningún cultivo lo tiene asignado.")) return;
+            await borrarCanal(`/nodos/${nodeId}/sensores/${sensorId}`, nodeId);
+        }
+
+        async function borrarRele(nodeId, relayId) {
+            if (!confirm("¿Eliminar este relé? Solo se permite si ningún cultivo lo usa y no tiene historial de estados.")) return;
+            await borrarCanal(`/nodos/${nodeId}/reles/${relayId}`, nodeId);
+        }
+
+        async function borrarCanal(url, nodeId) {
+            try {
+                await request(url, { method: "DELETE" });
+                await cargarNodos();
+            } catch (exception) {
+                document.getElementById(`error-${nodeId}`).textContent = exception.message;
+            }
+        }
+
+        async function agregarCanal(event, nodeId, kind) {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const error = document.getElementById(`error-${nodeId}`);
+            error.textContent = "";
+            try {
+                await request(`/nodos/${nodeId}/${kind}`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        channel: Number(form.elements.channel.value),
+                        name: form.elements.name.value.trim()
+                    })
+                });
+                form.reset();
+                await cargarNodos();
+            } catch (exception) {
+                error.textContent = exception.message;
+            }
+        }
+
+        cargarNodos().catch(error => {
+            document.getElementById("nodes").textContent = `No se pudieron cargar los nodos: ${error.message}`;
+        });
+    </script>
+</body>
+</html>
