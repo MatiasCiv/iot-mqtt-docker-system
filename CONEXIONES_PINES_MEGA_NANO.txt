@@ -2,8 +2,9 @@ PROPUESTA DE CONEXIONES: MEGA 2560 + NODOS NANO + RS-485
 
 Estado: propuesta basada en los datos confirmados; verificarla con las placas
 reales antes de conectar cargas.
-La polaridad activa del modulo de reles sigue sin conocerse. El firmware deja
-las salidas de reles deshabilitadas hasta que se confirme esa polaridad.
+El usuario confirma el relé del pozo activo en HIGH. El Mega lo controla en
+D22, que es una propuesta para cablearlo; la salida arranca en LOW y el control
+automático permanece deshabilitado hasta configurarlo desde /pozo.html.
 
 SUPOSICIONES DE ESTA PROPUESTA
 - Mega 2560 y placa Mini ATmega328P; la tension de la placa Mini no esta
@@ -14,6 +15,8 @@ SUPOSICIONES DE ESTA PROPUESTA
   A, B, DI, DE, RE y RO; confirmar sus tensiones antes de conectarlo.
 - Hasta 6 sensores analogicos de humedad de suelo y hasta 10 salidas de rele
   por Nano. Los sensores usan A0-A5; las salidas usan D3-D12.
+- La boya de nivel alto usa D13 del Nano seleccionado, con INPUT_PULLUP.
+- El relé del pozo se controla directamente desde D22 del Mega y es activo HIGH.
 - Por seguridad, solo el canal 1 viene activado en `ACTIVE_SENSOR_MASK`; activa
   los bits de los sensores realmente conectados para evitar lecturas flotantes
   en entradas vacias. `0x3F` activa los seis canales.
@@ -90,7 +93,33 @@ Usa AO, no DO, para obtener un valor graduado. La conversion a porcentaje
 requiere calibrar cada sensor en suelo seco y humedo. No conectes una salida
 analogica que pueda superar VCC del Nano.
 
-6. MODULO DE RELES PROPUESTO POR NANO
+6. BOYA DE NIVEL ALTO Y RELE DEL POZO
+
+Boya (contacto seco)           Nano del extremo del depósito
+Un terminal -----------------> D13
+Otro terminal ---------------> GND
+
+El firmware usa INPUT_PULLUP: con el contacto abierto D13 lee HIGH; al cerrar
+el contacto a GND lee LOW. En el menú del pozo selecciona HIGH o LOW según el
+nivel eléctrico que represente “depósito lleno” en la boya instalada. No
+apliques tensión externa a D13. Si la boya dispone de contacto NC, se
+recomienda cablear COM/NC y configurar HIGH como nivel alto: al llegar al alto
+el contacto se abre; una rotura del cable también se interpreta como alto y
+detiene el llenado. Para el cable de 30 m usa un par trenzado,
+separado de cables de potencia de bomba; en instalaciones expuestas a ruido o
+sobretensiones, intercala una entrada protegida/aislada adecuada.
+
+Entrada lógica del relé       Mega 2560
+IN / SIG --------------------> D22
+GND lógica ------------------> GND del Mega (si lo requiere el módulo)
+Alimentación bobina ----------> fuente adecuada al módulo
+
+D22 es una salida activa HIGH; el firmware la mantiene LOW (apagada) al
+arrancar y aplica un timeout local. No alimentes la bobina desde el pin del
+Mega. Verifica primero el estado con el relé sin carga. El control de alto
+voltaje debe quedar aislado y protegido conforme al módulo y a la bomba.
+
+7. MODULO DE RELES PROPUESTO POR NANO
 
 Entrada rele 1 ----------------> D3
 Entrada rele 2 ----------------> D4
@@ -111,13 +140,12 @@ salida. Hay modulos activos en LOW y otros activos en HIGH; no se puede asumir
 cual es el nivel seguro sin conocer el modelo. Mantén las cargas desconectadas
 durante la primera prueba.
 
-7. DIRECCIONES Y CANALES
+8. DIRECCIONES Y CANALES
 
 - Asigna una direccion Modbus distinta a cada Nano (por ejemplo 1, 2, 3...).
 - Dentro de cada Nano, los sensores usan canales 1..6 y los reles 1..10 en el
   orden de pines indicado arriba.
-- El pin D13 queda libre para el LED integrado/diagnostico; no se usa como
-  salida de rele.
+- La entrada digital 1 del Nano usa D13; corresponde a la boya del pozo.
 - La asignacion cultivo -> sensor -> rele la mantiene la aplicacion; el Nano
   solo informa los sensores y aplica las ordenes recibidas para sus canales.
 - El Mega detecta direcciones Modbus 1..247 y admite hasta 32 nodos activos.
@@ -138,6 +166,7 @@ Direccion       Contenido
 34              Numero de canales de rele (10)
 35              Salidas de rele habilitadas (0/1)
 36              Mascara de sensores activos (bits 0..5)
+37              Nivel electrico de entrada digital 1 / D13 (0=LOW, 1=HIGH)
 
 Los registros 12..21 y 22..31 se escriben por canal. El Mega configura primero
 el tiempo de apagado y despues escribe el estado del rele. El Nano aplica el
@@ -151,7 +180,7 @@ ADC bruto. Como no se ha indicado sensor de temperatura, publica
 humedo se configura por canal en `nano_node.ino`; los valores iniciales son
 provisionales y no deben tomarse como calibracion de campo.
 
-8. ALIMENTACION Y PRUEBA SEGURA
+9. ALIMENTACION Y PRUEBA SEGURA
 
 - Usa una fuente regulada adecuada para Nanos, transceptores y modulos de rele.
 - Une las referencias GND de la logica cuando lo requiera el transceptor; evita

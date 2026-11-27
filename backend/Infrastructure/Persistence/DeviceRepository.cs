@@ -47,6 +47,12 @@ public class DeviceRepository : IDeviceRepository
     public Task<SensorChannel?> GetSensorByDeviceIdAsync(string deviceId) =>
         _db.SensorChannels.SingleOrDefaultAsync(sensor => sensor.DeviceId == deviceId);
 
+    public Task<Reading?> GetLatestRawReadingAsync(string deviceId) =>
+        _db.Readings
+            .Where(reading => reading.DeviceId == deviceId && reading.HumedadRaw != null)
+            .OrderByDescending(reading => reading.Timestamp)
+            .FirstOrDefaultAsync();
+
     public Task<RelayChannel?> GetRelayByIdAsync(int id) =>
         _db.RelayChannels.Include(relay => relay.Node).SingleOrDefaultAsync(relay => relay.Id == id);
 

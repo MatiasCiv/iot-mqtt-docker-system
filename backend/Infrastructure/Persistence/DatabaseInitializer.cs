@@ -21,6 +21,9 @@ public static class DatabaseInitializer
                 await EnsureColumnAsync(db, "Cultivos", "EstrategiaRiego");
                 await EnsureColumnAsync(db, "Cultivos", "RelayChannelId");
                 await EnsureColumnAsync(db, "Readings", "TemperaturaDisponible");
+                await EnsureColumnAsync(db, "Readings", "HumedadRaw");
+                await EnsureColumnAsync(db, "SensorChannels", "DryRaw");
+                await EnsureColumnAsync(db, "SensorChannels", "WetRaw");
                 await db.Database.ExecuteSqlRawAsync(
                     "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_Cultivos_RelayChannelId\" ON \"Cultivos\" (\"RelayChannelId\");");
                 await EnsureColumnAsync(db, "RelayStatuses", "NodeAddress");
@@ -87,6 +90,35 @@ public static class DatabaseInitializer
             );
             CREATE UNIQUE INDEX IF NOT EXISTS "IX_IrrigationSchedules_EtapaId_DayOfWeek_StartTime"
                 ON "IrrigationSchedules" ("EtapaId", "DayOfWeek", "StartTime");
+
+            CREATE TABLE IF NOT EXISTS "WellConfigurations" (
+                "Id" INTEGER NOT NULL CONSTRAINT "PK_WellConfigurations" PRIMARY KEY CHECK ("Id" = 1),
+                "Enabled" INTEGER NOT NULL DEFAULT 0,
+                "NodeAddress" INTEGER NOT NULL DEFAULT 1,
+                "InputChannel" INTEGER NOT NULL DEFAULT 1,
+                "FloatActiveLevel" TEXT NOT NULL DEFAULT '',
+                "MaxRunMinutes" INTEGER NOT NULL DEFAULT 30,
+                "WindowStart" TEXT NOT NULL DEFAULT '09:00',
+                "WindowEnd" TEXT NOT NULL DEFAULT '16:00',
+                "RelayIsOn" INTEGER NOT NULL DEFAULT 0,
+                "RelayStatusKnown" INTEGER NOT NULL DEFAULT 0,
+                "RelayStatusUpdatedAt" TEXT NULL,
+                "RunStartedAt" TEXT NULL,
+                "RunWindowKey" TEXT NULL,
+                "TimeoutWindowKey" TEXT NULL
+            );
+            INSERT OR IGNORE INTO "WellConfigurations" (
+                "Id", "Enabled", "NodeAddress", "InputChannel", "FloatActiveLevel",
+                "MaxRunMinutes", "WindowStart", "WindowEnd", "RelayIsOn", "RelayStatusKnown"
+            ) VALUES (1, 0, 1, 1, '', 30, '09:00', '16:00', 0, 0);
+
+            CREATE TABLE IF NOT EXISTS "WellInputStatuses" (
+                "NodeAddress" INTEGER NOT NULL,
+                "InputChannel" INTEGER NOT NULL,
+                "RawLevel" INTEGER NOT NULL,
+                "ReceivedAt" TEXT NOT NULL,
+                CONSTRAINT "PK_WellInputStatuses" PRIMARY KEY ("NodeAddress", "InputChannel")
+            );
             """);
     }
 
@@ -98,6 +130,9 @@ public static class DatabaseInitializer
             ("Cultivos", "EstrategiaRiego") => "TEXT NOT NULL DEFAULT 'HUMEDAD'",
             ("Cultivos", "RelayChannelId") => "INTEGER NULL REFERENCES RelayChannels(Id) ON DELETE SET NULL",
             ("Readings", "TemperaturaDisponible") => "INTEGER NOT NULL DEFAULT 1",
+            ("Readings", "HumedadRaw") => "INTEGER NULL",
+            ("SensorChannels", "DryRaw") => "INTEGER NULL",
+            ("SensorChannels", "WetRaw") => "INTEGER NULL",
             ("RelayStatuses", "NodeAddress") => "INTEGER NULL",
             _ => throw new InvalidOperationException($"No SQLite compatibility migration is defined for {tableName}.{columnName}.")
         };

@@ -166,6 +166,67 @@ public class DeviceConfigurationService
         return new(true, null);
     }
 
+    public async Task<DeviceOperationResult<SensorChannel>> CaptureSensorCalibrationAsync(
+        int nodeId,
+        int sensorId,
+        string point)
+    {
+        if (point is not ("dry" or "wet"))
+        {
+            return new(null, "El punto de calibración debe ser dry o wet.");
+        }
+
+        var sensor = await _repository.GetSensorByIdAsync(sensorId);
+        if (sensor is null || sensor.NodeId != nodeId)
+        {
+            return new(null, "No existe el sensor indicado en ese nodo.");
+        }
+
+        var latestReading = await _repository.GetLatestRawReadingAsync(sensor.DeviceId);
+        if (latestReading?.HumedadRaw is not int raw || raw is < 0 or > 1023)
+        {
+            return new(null, "El sensor todavía no ha enviado una lectura ADC válida.");
+        }
+
+        var readingTimestamp = DateTime.SpecifyKind(latestReading.Timestamp, DateTimeKind.Utc);
+        if (DateTime.UtcNow - readingTimestamp > TimeSpan.FromSeconds(60))
+        {
+            return new(null, "La última lectura es antigua. Espera una lectura nueva antes de calibrar.");
+        }
+
+        var otherPoint = point == "dry" ? sensor.WetRaw : sensor.DryRaw;
+        if (otherPoint == raw)
+        {
+            return new(null, "Los dos puntos de calibración no pueden tener el mismo valor ADC.");
+        }
+
+        if (point == "dry")
+        {
+            sensor.DryRaw = raw;
+        }
+        else
+        {
+            sensor.WetRaw = raw;
+        }
+
+        await _repository.SaveChangesAsync();
+        return new(sensor, null);
+    }
+
+    public async Task<DeviceOperationResult<bool>> ClearSensorCalibrationAsync(int nodeId, int sensorId)
+    {
+        var sensor = await _repository.GetSensorByIdAsync(sensorId);
+        if (sensor is null || sensor.NodeId != nodeId)
+        {
+            return new(false, "No existe el sensor indicado en ese nodo.");
+        }
+
+        sensor.DryRaw = null;
+        sensor.WetRaw = null;
+        await _repository.SaveChangesAsync();
+        return new(true, null);
+    }
+
     public async Task<DeviceOperationResult<RelayChannel>> AddRelayAsync(
         int nodeId,
         int channel,

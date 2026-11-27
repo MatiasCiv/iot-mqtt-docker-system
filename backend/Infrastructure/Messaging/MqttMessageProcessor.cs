@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using WebApplication1.Domain.Entities;
+using WebApplication1.Application.Services;
 using WebApplication1.Infrastructure.Persistence;
 
 namespace WebApplication1.Infrastructure.Messaging;
@@ -42,6 +43,47 @@ public class MqttMessageProcessor
 
         try
         {
+            var messageType = GetMessageType(payload);
+            if (string.Equals(messageType, "wellInput", StringComparison.Ordinal))
+            {
+                var inputMessage = JsonSerializer.Deserialize<WellInputMessage>(payload);
+                if (inputMessage is null)
+                {
+                    return;
+                }
+
+                using var scope = _scopeFactory.CreateScope();
+                var service = scope.ServiceProvider.GetRequiredService<IWellControlService>();
+                await service.RecordInputAsync(
+                    inputMessage.NodeAddress,
+                    inputMessage.InputChannel,
+                    inputMessage.RawLevel,
+                    CancellationToken.None);
+                _communicationsState.RecordEvent(
+                    "Pozo",
+                    $"Boya del nodo {inputMessage.NodeAddress}, entrada {inputMessage.InputChannel}: nivel eléctrico {inputMessage.RawLevel}",
+                    payload);
+                return;
+            }
+
+            if (string.Equals(messageType, "wellRelayStatus", StringComparison.Ordinal))
+            {
+                var relayMessage = JsonSerializer.Deserialize<WellRelayStatusMessage>(payload);
+                if (relayMessage is null)
+                {
+                    return;
+                }
+
+                using var scope = _scopeFactory.CreateScope();
+                var service = scope.ServiceProvider.GetRequiredService<IWellControlService>();
+                await service.RecordRelayStatusAsync(relayMessage.Active, CancellationToken.None);
+                _communicationsState.RecordEvent(
+                    "Pozo",
+                    relayMessage.Active ? "Relé de llenado del Mega: ON" : "Relé de llenado del Mega: OFF",
+                    payload);
+                return;
+            }
+
             if (payload.Contains("temperatura") && payload.Contains("humedad"))
             {
                 var message = JsonSerializer.Deserialize<SensorReadingMessage>(payload);
@@ -50,13 +92,14 @@ public class MqttMessageProcessor
                 using var scope = _scopeFactory.CreateScope();
                 var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
                 var deviceId = message.DeviceId;
+                SensorChannel? sensorChannelConfiguration = null;
                 if (message.NodeAddress is int nodeAddress && message.SensorChannel is int sensorChannel)
                 {
-                    var sensor = await db.SensorChannels
+                    sensorChannelConfiguration = await db.SensorChannels
                         .Include(item => item.Node)
                         .SingleOrDefaultAsync(item =>
                             item.Node != null && item.Node.Address == nodeAddress && item.Channel == sensorChannel);
-                    if (sensor is null)
+                    if (sensorChannelConfiguration is null)
                     {
                         _logger.LogWarning(
                             "Ignoring reading from unregistered sensor channel {SensorChannel} on Modbus node {NodeAddress}.",
@@ -65,7 +108,7 @@ public class MqttMessageProcessor
                         return;
                     }
 
-                    deviceId = sensor.DeviceId;
+                    deviceId = sensorChannelConfiguration.DeviceId;
                 }
 
                 if (string.IsNullOrWhiteSpace(deviceId))
@@ -74,12 +117,24 @@ public class MqttMessageProcessor
                     return;
                 }
 
+                var rawMoisture = message.HumedadRaw;
+                if (rawMoisture is < 0 or > 1023)
+                {
+                    _logger.LogWarning("Ignoring invalid raw moisture value {RawMoisture}.", rawMoisture);
+                    rawMoisture = null;
+                }
+
+                var calibratedHumidity = rawMoisture is int raw
+                    ? sensorChannelConfiguration?.CalibrateHumidity(raw)
+                    : null;
+                var humidity = calibratedHumidity ?? message.Humedad;
                 var reading = new Reading
                 {
                     DeviceId = deviceId,
                     Temperatura = message.Temperatura ?? 0,
                     TemperaturaDisponible = message.TemperaturaDisponible ?? message.Temperatura.HasValue,
-                    Humedad = message.Humedad,
+                    Humedad = humidity,
+                    HumedadRaw = rawMoisture,
                     Timestamp = DateTime.UtcNow
                 };
                 var location = message.NodeAddress is int readingNodeAddress &&
@@ -88,7 +143,7 @@ public class MqttMessageProcessor
                     : $"Sensor {deviceId}";
                 _communicationsState.RecordEvent(
                     "Lectura",
-                    $"{location}: {message.Humedad:0.0} %",
+                    $"{location}: {humidity:0.0} %",
                     payload);
                 db.Readings.Add(reading);
                 await db.SaveChangesAsync();
@@ -117,6 +172,34 @@ public class MqttMessageProcessor
         }
     }
 
+    private static string? GetMessageType(string payload)
+    {
+        using var document = JsonDocument.Parse(payload);
+        return document.RootElement.ValueKind == JsonValueKind.Object &&
+               document.RootElement.TryGetProperty("type", out var typeElement) &&
+               typeElement.ValueKind == JsonValueKind.String
+            ? typeElement.GetString()
+            : null;
+    }
+
+    private sealed class WellInputMessage
+    {
+        [JsonPropertyName("nodeAddress")]
+        public int NodeAddress { get; set; }
+
+        [JsonPropertyName("inputChannel")]
+        public int InputChannel { get; set; }
+
+        [JsonPropertyName("rawLevel")]
+        public int RawLevel { get; set; }
+    }
+
+    private sealed class WellRelayStatusMessage
+    {
+        [JsonPropertyName("active")]
+        public bool Active { get; set; }
+    }
+
     private sealed class SensorReadingMessage
     {
         [JsonPropertyName("deviceId")]
@@ -136,5 +219,8 @@ public class MqttMessageProcessor
 
         [JsonPropertyName("humedad")]
         public double Humedad { get; set; }
+
+        [JsonPropertyName("humedadRaw")]
+        public int? HumedadRaw { get; set; }
     }
 }

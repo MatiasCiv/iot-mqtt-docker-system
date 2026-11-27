@@ -4,6 +4,18 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef WELL_RELAY_PIN
+#define WELL_RELAY_PIN 22
+#endif
+
+#ifndef WELL_RELAY_ACTIVE_LOW
+#define WELL_RELAY_ACTIVE_LOW 0
+#endif
+
+#if WELL_RELAY_PIN < 22 || WELL_RELAY_PIN > 53
+#error "WELL_RELAY_PIN must use an available Mega 2560 digital pin from D22 to D53."
+#endif
+
 const uint32_t USB_BAUD_RATE = 115200;
 const uint32_t MODBUS_BAUD_RATE = 9600;
 const uint8_t RS485_DIRECTION_PIN = 2;
@@ -11,7 +23,8 @@ const uint8_t MAX_ACTIVE_NODES = 32;
 const uint8_t MAX_MODBUS_ADDRESS = 247;
 const uint8_t SENSOR_COUNT = 6;
 const uint8_t RELAY_COUNT = 10;
-const uint8_t REGISTER_COUNT = 37;
+const uint8_t REGISTER_COUNT = 38;
+const uint8_t WELL_FLOAT_INPUT_LEVEL = 37;
 const uint32_t NODE_POLL_INTERVAL_MS = 10000;
 const uint32_t NODE_POLL_SLOT_MS = 250;
 const uint32_t NODE_SCAN_INTERVAL_MS = 500;
@@ -51,6 +64,11 @@ uint32_t lastScanAt = 0;
 uint32_t lastPollSlotAt = 0;
 uint32_t lastGatewayStatusAt = 0;
 bool nodeCapacityWarningSent = false;
+bool wellRelayActive = false;
+bool wellRelayDeadlineActive = false;
+uint32_t wellRelayDeadline = 0;
+bool readJsonInteger(const char *json, const char *key, long &value);
+bool readJsonString(const char *json, const char *key, char *value, size_t valueSize);
 
 char inputLine[256];
 size_t inputLength = 0;
@@ -329,9 +347,82 @@ void emitNodeTestResult(uint8_t address, bool connected, const uint16_t *registe
         Serial.print(registers[RELAY_OUTPUTS_ENABLED_REGISTER] == 1 ? F("true") : F("false"));
         Serial.print(F(",\"activeSensorMask\":"));
         Serial.print(registers[ACTIVE_SENSOR_MASK_REGISTER]);
+        uint16_t inputLevel = 0;
+        const bool inputAvailable = readHoldingRegisters(
+            address,
+            WELL_FLOAT_INPUT_LEVEL,
+            1,
+            &inputLevel,
+            40);
+        Serial.print(F(",\"floatInputAvailable\":"));
+        Serial.print(inputAvailable ? F("true") : F("false"));
+        if (inputAvailable)
+        {
+            Serial.print(F(",\"floatInputLevel\":"));
+            Serial.print(inputLevel);
+        }
         registerNode(address);
     }
     Serial.println(F("}"));
+}
+
+void emitWellRelayStatus()
+{
+    Serial.print(F("{\"type\":\"wellRelayStatus\",\"active\":"));
+    Serial.println(wellRelayActive ? F("true}") : F("false}"));
+}
+
+void setWellRelayOutput(bool active)
+{
+    const uint8_t activeLevel = WELL_RELAY_ACTIVE_LOW ? LOW : HIGH;
+    const uint8_t inactiveLevel = WELL_RELAY_ACTIVE_LOW ? HIGH : LOW;
+    digitalWrite(WELL_RELAY_PIN, active ? activeLevel : inactiveLevel);
+    wellRelayActive = active;
+}
+
+void processWellRelayCommand(const char *json)
+{
+    char action[8];
+    long durationSeconds = 0;
+    const bool hasDuration = readJsonInteger(json, "durationSeconds", durationSeconds);
+    if (!readJsonString(json, "action", action, sizeof(action)) ||
+        (strcmp(action, "ON") != 0 && strcmp(action, "OFF") != 0) ||
+        (strcmp(action, "ON") == 0 &&
+         (!hasDuration || durationSeconds < 1 || durationSeconds > 65000)))
+    {
+        Serial.println(F("{\"type\":\"wellRelayResult\",\"success\":false,\"error\":\"invalid_command\"}"));
+        return;
+    }
+
+    const bool turnOn = strcmp(action, "ON") == 0;
+    if (!turnOn)
+    {
+        wellRelayDeadlineActive = false;
+        setWellRelayOutput(false);
+    }
+    else if (!wellRelayActive)
+    {
+        setWellRelayOutput(true);
+        wellRelayDeadline =
+            millis() + static_cast<uint32_t>(durationSeconds) * 1000UL;
+        wellRelayDeadlineActive = true;
+    }
+
+    Serial.print(F("{\"type\":\"wellRelayResult\",\"success\":true,\"action\":\""));
+    Serial.print(action);
+    Serial.println(F("\"}"));
+    emitWellRelayStatus();
+}
+
+void processWellRelayTimeout()
+{
+    if (wellRelayDeadlineActive &&
+        static_cast<int32_t>(millis() - wellRelayDeadline) >= 0)
+    {
+        wellRelayDeadlineActive = false;
+        setWellRelayOutput(false);
+        emitWellRelayStatus();
+    }
 }
 
 bool readJsonInteger(const char *json, const char *key, long &value)
@@ -489,6 +580,14 @@ void processRelayCommand(const char *json)
 
 void processSerialCommand(const char *json)
 {
+    char target[16];
+    if (readJsonString(json, "target", target, sizeof(target)) &&
+        strcmp(target, "well") == 0)
+    {
+        processWellRelayCommand(json);
+        return;
+    }
+
     char operation[24];
     if (!readJsonString(json, "operation", operation, sizeof(operation)))
     {
@@ -599,6 +698,15 @@ void emitSensorReading(uint8_t address, uint8_t channel, uint16_t percentX10, ui
     Serial.println(F("}"));
 }
 
+void emitWellFloatInput(uint8_t address, uint16_t rawLevel)
+{
+    Serial.print(F("{\"type\":\"wellInput\",\"nodeAddress\":"));
+    Serial.print(address);
+    Serial.print(F(",\"inputChannel\":1,\"rawLevel\":"));
+    Serial.print(rawLevel);
+    Serial.println(F("}"));
+}
+
 void emitNodeConnection(uint8_t address, bool connected)
 {
     Serial.print(F("{\"type\":\"nodeConnection\",\"nodeAddress\":"));
@@ -654,6 +762,17 @@ void pollNode(NodeState &node)
             registers[RAW_MOISTURE_ADC + channel]);
     }
 
+    uint16_t floatInputLevel = 0;
+    if (readHoldingRegisters(
+            node.address,
+            WELL_FLOAT_INPUT_LEVEL,
+            1,
+            &floatInputLevel,
+            40))
+    {
+        emitWellFloatInput(node.address, floatInputLevel);
+    }
+
     for (uint8_t channel = 0; channel < RELAY_COUNT; channel++)
     {
         const uint8_t currentState = registers[RELAY_STATE + channel] == 1 ? 1 : 0;
@@ -697,6 +816,10 @@ void setup()
 {
     pinMode(RS485_DIRECTION_PIN, OUTPUT);
     setTransmitterEnabled(false);
+    digitalWrite(
+        WELL_RELAY_PIN,
+        WELL_RELAY_ACTIVE_LOW ? HIGH : LOW);
+    pinMode(WELL_RELAY_PIN, OUTPUT);
     Serial.begin(USB_BAUD_RATE);
     Serial1.begin(MODBUS_BAUD_RATE);
     memset(nodes, 0, sizeof(nodes));
@@ -706,6 +829,7 @@ void setup()
 void loop()
 {
     readUsbCommands();
+    processWellRelayTimeout();
     scanForNodes();
     pollNextNode();
 

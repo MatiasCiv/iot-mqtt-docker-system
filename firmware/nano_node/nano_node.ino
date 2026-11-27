@@ -10,15 +10,15 @@
 #endif
 
 #ifndef ENABLE_RELAY_OUTPUTS
-#define ENABLE_RELAY_OUTPUTS 0
+#define ENABLE_RELAY_OUTPUTS 1
 #endif
 
 #ifndef RELAY_ACTIVE_LOW
-#define RELAY_ACTIVE_LOW 1
+#define RELAY_ACTIVE_LOW 0
 #endif
 
 #ifndef RELAY_POLARITY_CONFIRMED
-#define RELAY_POLARITY_CONFIRMED 0
+#define RELAY_POLARITY_CONFIRMED 1
 #endif
 
 #if ACTIVE_SENSOR_MASK > 0x3F
@@ -32,7 +32,8 @@
 const uint8_t RS485_DIRECTION_PIN = 2;
 const uint8_t SENSOR_COUNT = 6;
 const uint8_t RELAY_COUNT = 10;
-const uint8_t REGISTER_COUNT = 37;
+const uint8_t REGISTER_COUNT = 38;
+const uint8_t WELL_FLOAT_INPUT_PIN = 13;
 const uint8_t SENSOR_PINS[SENSOR_COUNT] = {A0, A1, A2, A3, A4, A5};
 const uint8_t RELAY_PINS[RELAY_COUNT] = {3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
 const uint16_t SENSOR_DRY_RAW[SENSOR_COUNT] = {700, 700, 700, 700, 700, 700};
@@ -50,7 +51,8 @@ enum RegisterAddress : uint8_t
     SENSOR_CHANNEL_COUNT = 33,
     RELAY_CHANNEL_COUNT = 34,
     RELAY_OUTPUTS_ENABLED_REGISTER = 35,
-    ACTIVE_SENSOR_MASK_REGISTER = 36
+    ACTIVE_SENSOR_MASK_REGISTER = 36,
+    WELL_FLOAT_INPUT_LEVEL = 37
 };
 
 uint16_t holdingRegisters[REGISTER_COUNT];
@@ -61,6 +63,9 @@ uint8_t requestBuffer[8];
 uint8_t requestLength = 0;
 uint32_t lastRequestByteAt = 0;
 uint32_t lastSensorSampleAt = 0;
+uint8_t floatInputCandidate = HIGH;
+uint8_t floatInputStable = HIGH;
+uint32_t floatInputCandidateAt = 0;
 
 uint16_t calculateModbusCrc(const uint8_t *data, uint8_t length)
 {
@@ -159,6 +164,25 @@ void sampleSensors()
             calibratedMoisture(channel, rawValue);
         holdingRegisters[RAW_MOISTURE_ADC + channel] = rawValue;
     }
+}
+
+void sampleWellFloatInput()
+{
+    const uint32_t now = millis();
+    const uint8_t sampledLevel = digitalRead(WELL_FLOAT_INPUT_PIN);
+    if (sampledLevel != floatInputCandidate)
+    {
+        floatInputCandidate = sampledLevel;
+        floatInputCandidateAt = now;
+    }
+
+    if (static_cast<uint32_t>(now - floatInputCandidateAt) >= 50)
+    {
+        floatInputStable = floatInputCandidate;
+    }
+
+    holdingRegisters[WELL_FLOAT_INPUT_LEVEL] =
+        floatInputStable == HIGH ? 1 : 0;
 }
 
 void initializeRegisters()
@@ -342,6 +366,10 @@ void setup()
 {
     pinMode(RS485_DIRECTION_PIN, OUTPUT);
     digitalWrite(RS485_DIRECTION_PIN, LOW);
+    pinMode(WELL_FLOAT_INPUT_PIN, INPUT_PULLUP);
+    floatInputCandidate = digitalRead(WELL_FLOAT_INPUT_PIN);
+    floatInputStable = floatInputCandidate;
+    floatInputCandidateAt = millis();
 
 #if ENABLE_RELAY_OUTPUTS
     const uint8_t inactiveLevel = RELAY_ACTIVE_LOW ? HIGH : LOW;
@@ -360,6 +388,7 @@ void setup()
     Serial.begin(9600);
     initializeRegisters();
     sampleSensors();
+    sampleWellFloatInput();
     lastSensorSampleAt = millis();
 }
 
@@ -367,6 +396,7 @@ void loop()
 {
     readModbusRequest();
     processRelayTimeouts();
+    sampleWellFloatInput();
 
     const uint32_t now = millis();
     if (now - lastSensorSampleAt >= SENSOR_SAMPLE_INTERVAL_MS)

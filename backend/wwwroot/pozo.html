@@ -288,103 +288,276 @@
             border-left: 4px solid var(--water-color);
             font-family: monospace;
         }
+
+        .control-panel {
+            width: min(800px, 100%);
+            margin-top: 20px;
+            padding: 24px;
+            box-sizing: border-box;
+            background: var(--panel-bg);
+            border: 1px solid #37474f;
+            border-radius: 8px;
+        }
+
+        .status-grid, .form-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+            gap: 16px;
+        }
+
+        .status-card, .field {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            padding: 14px;
+            background: #1c2730;
+            border-radius: 6px;
+        }
+
+        .status-card span, .field label {
+            color: #b0bec5;
+            font-size: 13px;
+        }
+
+        .status-card strong {
+            font-size: 17px;
+        }
+
+        input, .field select {
+            width: 100%;
+            box-sizing: border-box;
+            padding: 9px;
+            color: white;
+            background: #37474f;
+            border: 1px solid #546e7a;
+            border-radius: 4px;
+            font: inherit;
+        }
+
+        .actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px;
+            margin-top: 18px;
+        }
+
+        button {
+            padding: 10px 16px;
+            color: white;
+            background: #00796b;
+            border: 0;
+            border-radius: 4px;
+            cursor: pointer;
+            font: inherit;
+        }
+
+        button.stop {
+            background: #b71c1c;
+        }
+
+        .hint {
+            color: #cfd8dc;
+            line-height: 1.5;
+        }
+
+        #message {
+            min-height: 1.5em;
+        }
+
+        @media (max-width: 600px) {
+            body { padding: 12px; }
+            .scada-container { height: 330px; }
+            .ground { left: 18px; width: 100px; }
+            .well { left: 12px; }
+            .pipe-h { left: 95px; width: 35%; }
+            .pipe-v1 { left: 95px; }
+            .pipe-v2 { left: calc(95px + 35%); }
+            .tank-container { right: 25px; width: 105px; }
+            .sensor { right: 10px; }
+        }
     </style>
 </head>
 <body>
+    <h1>Control del pozo y llenado del depósito</h1>
 
-    
-
-    <div class="scada-container" id="scada-view">
-	<h2 style="text-align: center;">Pozo y Depósito</h2>
-        <div class="status-text">
-            ESTADO: <span id="txt-estado" style="color: #ffeb3b;">VACÍO</span>
-        </div>
-
+    <section class="scada-container" id="scada-view" aria-label="Estado del sistema de llenado">
+        <h2 style="text-align: center;">Pozo y depósito</h2>
         <div class="pipe-v1"><div class="flow"></div></div>
         <div class="pipe-h"><div class="flow"></div></div>
         <div class="pipe-v2"><div class="flow"></div></div>
-
         <div class="ground">
             <div class="well">
                 <div class="well-water"></div>
-                <div id="bomba-motor" class="pump">BOMBA</div>
+                <div id="pump" class="pump">BOMBA</div>
             </div>
         </div>
-
         <div class="tank-container">
-            <div id="agua-deposito" class="tank-water"></div>
+            <div class="tank-water" style="height: 0"></div>
         </div>
+        <div id="high-float" class="sensor" aria-label="Boya de nivel alto"></div>
+        <div class="status-text">ESTADO: <span id="state-text">Cargando...</span></div>
+    </section>
 
-        <div id="sensor-alta" class="sensor"></div>
-        <div id="sensor-baja" class="sensor"></div>
-    </div>
-    <!-- Panel de control inferior -->
-    <div class="simulation-panel">
-        <div class="control-group">
-            <label for="select-nivel">Señales de las Boyas (Nivel):</label>
-            <select id="select-nivel" onchange="actualizarSCADA()">
-                <option value="vacio">Depósito Vacío (Ambas boyas OFF)</option>
-                <option value="medio">Depósito Medio (Boya Baja ON, Alta OFF)</option>
-                <option value="lleno">Depósito Lleno (Ambas boyas ON)</option>
-            </select>
-        </div>
+    <section class="control-panel">
+        <h2>Configuración</h2>
+        <p class="hint">Con una sola boya alta, el llenado arranca cuando el nivel no está en alto y se detiene al alcanzar esa boya. Solo funciona dentro del horario diario configurado. El horario usa la hora local del equipo que ejecuta el backend; admite intervalos que cruzan medianoche. Selecciona la polaridad real de la boya antes de activar el control. Si dispone de contacto NC, es preferible configurarlo para que una rotura del cable se interprete como nivel alto y detenga el llenado.</p>
+        <form id="well-form">
+            <div class="form-grid">
+                <div class="field">
+                    <label for="node-address">Nodo Nano de la boya</label>
+                    <select id="node-address" required></select>
+                </div>
+                <div class="field">
+                    <label for="input-channel">Entrada de boya</label>
+                    <select id="input-channel">
+                        <option value="1">Entrada 1 (D13 del Nano)</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="active-level">Nivel eléctrico que significa “depósito lleno”</label>
+                    <select id="active-level">
+                        <option value="" selected disabled>Seleccionar polaridad de la boya</option>
+                        <option value="LOW">LOW</option>
+                        <option value="HIGH">HIGH</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="max-run">Timeout máximo de llenado (minutos)</label>
+                    <input id="max-run" type="number" min="1" max="1083" required>
+                </div>
+                <div class="field">
+                    <label for="window-start">Inicio horario permitido (hora local)</label>
+                    <input id="window-start" type="time" required>
+                </div>
+                <div class="field">
+                    <label for="window-end">Fin horario permitido (hora local)</label>
+                    <input id="window-end" type="time" required>
+                </div>
+            </div>
+            <div class="field" style="margin-top: 16px;">
+                <label><input id="enabled" type="checkbox" style="width: auto;"> Activar llenado automático</label>
+            </div>
+            <div class="actions">
+                <button type="submit">Guardar configuración</button>
+                <button type="button" class="stop" id="stop-button">Desactivar y parar</button>
+            </div>
+        </form>
+        <p id="message" role="status"></p>
+    </section>
 
-        <div class="control-group">
-            <label for="select-bomba">Señal de Marcha Bomba:</label>
-            <select id="select-bomba" onchange="actualizarSCADA()">
-                <option value="stop">STOP (Desconectado / Blanco)</option>
-                <option value="run">RUN (Funcionando / Verde)</option>
-            </select>
+    <section class="control-panel">
+        <h2>Telemetría</h2>
+        <div class="status-grid">
+            <div class="status-card"><span>Boya alta</span><strong id="float-status">Sin datos</strong></div>
+            <div class="status-card"><span>Salida lógica del Mega (D22)</span><strong id="relay-status">Sin confirmar</strong></div>
+            <div class="status-card"><span>Último dato de la boya</span><strong id="input-time">—</strong></div>
         </div>
-    </div>
+        <p class="hint">El estado del relé es el nivel lógico ordenado en D22; no confirma caudal ni funcionamiento de la bomba. Si la boya deja de actualizarse durante 30 segundos, el control detiene la salida. El Mega aplica además el timeout local aunque se pierda el backend o MQTT. Tras un timeout, no vuelve a intentar llenar hasta la siguiente ventana horaria.</p>
+        <p id="nodes-warning" class="hint" hidden>No hay nodos Modbus registrados. Registra el Nano en “Nodos y canales” antes de guardar.</p>
+    </section>
 
     <script>
-        function actualizarSCADA() {
-            const nivel = document.getElementById('select-nivel').value;
-            const estadoBomba = document.getElementById('select-bomba').value;
+        const form = document.getElementById('well-form');
+        const message = document.getElementById('message');
+        function setMessage(text, isError = false) {
+            message.textContent = text;
+            message.style.color = isError ? '#ff8a80' : '#a5d6a7';
+        }
 
-            const agua = document.getElementById('agua-deposito');
-            const sensorAlta = document.getElementById('sensor-alta');
-            const sensorBaja = document.getElementById('sensor-baja');
-            const motor = document.getElementById('bomba-motor');
-            const scadaView = document.getElementById('scada-view');
-            const txtEstado = document.getElementById('txt-estado');
+        function renderNodes(nodes, selectedAddress) {
+            const select = document.getElementById('node-address');
+            select.replaceChildren();
+            for (const node of nodes) {
+                const option = document.createElement('option');
+                option.value = node.address;
+                option.textContent = `Nodo ${node.address} - ${node.name}`;
+                select.append(option);
+            }
+            if (selectedAddress && !nodes.some(node => node.address === selectedAddress)) {
+                const option = document.createElement('option');
+                option.value = selectedAddress;
+                option.textContent = `Nodo ${selectedAddress} (no registrado)`;
+                select.append(option);
+            }
+            select.value = String(selectedAddress || (nodes[0] && nodes[0].address) || '');
+            document.getElementById('nodes-warning').hidden = nodes.length > 0;
+        }
 
-            // Control de Nivel y visualización de Boyas
-            if (nivel === 'vacio') {
-                agua.style.height = '10%'; 
-                sensorAlta.classList.remove('active');
-                sensorBaja.classList.remove('active');
-                txtEstado.innerText = 'VACÍO';
-                txtEstado.style.color = '#f44336';
-            }
-            else if (nivel === 'medio') {
-                agua.style.height = '50%'; 
-                sensorAlta.classList.remove('active');
-                sensorBaja.classList.add('active'); 
-                txtEstado.innerText = 'MEDIO';
-                txtEstado.style.color = '#ffeb3b';
-            }
-            else if (nivel === 'lleno') {
-                agua.style.height = '95%'; 
-                sensorAlta.classList.add('active'); 
-                sensorBaja.classList.add('active');
-                txtEstado.innerText = 'LLENO';
-                txtEstado.style.color = '#4caf50';
-            }
+        function renderStatus(data) {
+            renderNodes(data.availableNodes, data.nodeAddress);
+            document.getElementById('input-channel').value = String(data.inputChannel);
+            document.getElementById('active-level').value = data.floatActiveLevel;
+            document.getElementById('max-run').value = data.maxRunMinutes;
+            document.getElementById('window-start').value = data.windowStart;
+            document.getElementById('window-end').value = data.windowEnd;
+            document.getElementById('enabled').checked = data.enabled;
+            document.getElementById('state-text').textContent = data.state;
+            document.getElementById('pump').classList.toggle('running', data.relayIsOn);
+            document.getElementById('scada-view').classList.toggle('running', data.relayIsOn);
+            const floatStatus = !data.inputFresh
+                ? 'Sin datos recientes'
+                : data.highLevelReached ? 'Nivel alto alcanzado' : 'Por debajo del nivel alto';
+            document.getElementById('float-status').textContent = floatStatus;
+            document.getElementById('high-float').classList.toggle('active', data.highLevelReached === true);
+            document.getElementById('relay-status').textContent = data.relayStatusKnown
+                ? data.relayIsOn ? 'ON' : 'OFF'
+                : 'Sin confirmar';
+            document.getElementById('input-time').textContent = data.inputReceivedAt
+                ? new Date(data.inputReceivedAt).toLocaleString()
+                : '—';
+        }
 
-            // Control del Motor de la Bomba
-            if (estadoBomba === 'run') {
-                motor.classList.add('running');
-                scadaView.classList.add('running'); 
-            } else {
-                motor.classList.remove('running');
-                scadaView.classList.remove('running'); 
+        async function loadStatus(showErrors = true) {
+            try {
+                const response = await fetch('/pozo', { cache: 'no-store' });
+                if (!response.ok) throw new Error(`Error HTTP ${response.status}`);
+                renderStatus(await response.json());
+            } catch (error) {
+                document.getElementById('state-text').textContent = 'Sin conexión con el backend';
+                if (showErrors) setMessage(`No se pudo leer el estado del pozo: ${error.message}`, true);
             }
         }
 
-        // Carga inicial al abrir el navegador
-        actualizarSCADA();
+        form.addEventListener('submit', async event => {
+            event.preventDefault();
+            const configuration = {
+                enabled: document.getElementById('enabled').checked,
+                nodeAddress: Number(document.getElementById('node-address').value),
+                inputChannel: Number(document.getElementById('input-channel').value),
+                floatActiveLevel: document.getElementById('active-level').value,
+                maxRunMinutes: Number(document.getElementById('max-run').value),
+                windowStart: document.getElementById('window-start').value,
+                windowEnd: document.getElementById('window-end').value
+            };
+
+            try {
+                const response = await fetch('/pozo', {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(configuration)
+                });
+                const result = await response.json();
+                if (!response.ok) throw new Error(result.detail || result.error || `Error HTTP ${response.status}`);
+                renderStatus(result);
+                setMessage('Configuración guardada.');
+            } catch (error) {
+                setMessage(`No se pudo guardar: ${error.message}`, true);
+            }
+        });
+
+        document.getElementById('stop-button').addEventListener('click', async () => {
+            try {
+                const response = await fetch('/pozo/stop', { method: 'POST' });
+                if (!response.ok) throw new Error(`Error HTTP ${response.status}`);
+                renderStatus(await response.json());
+                setMessage('Llenado automático desactivado; se envió OFF al Mega.');
+            } catch (error) {
+                setMessage(`No se pudo confirmar la parada: ${error.message}`, true);
+            }
+        });
+
+        loadStatus();
+        setInterval(() => loadStatus(false), 5000);
     </script>
 </body>
 </html>

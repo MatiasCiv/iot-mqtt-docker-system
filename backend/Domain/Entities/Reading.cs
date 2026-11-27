@@ -18,5 +18,8 @@ public class Reading
     [JsonPropertyName("humedad")]
     public double Humedad { get; set; }
 
+    [JsonPropertyName("humedadRaw")]
+    public int? HumedadRaw { get; set; }
+
     public DateTime Timestamp { get; set; } = DateTime.UtcNow;
 }

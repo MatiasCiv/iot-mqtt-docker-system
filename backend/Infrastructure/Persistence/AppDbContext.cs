@@ -13,6 +13,8 @@ public class AppDbContext : DbContext
     public DbSet<SensorChannel> SensorChannels => Set<SensorChannel>();
     public DbSet<RelayChannel> RelayChannels => Set<RelayChannel>();
     public DbSet<IrrigationSchedule> IrrigationSchedules => Set<IrrigationSchedule>();
+    public DbSet<WellConfiguration> WellConfigurations => Set<WellConfiguration>();
+    public DbSet<WellInputStatus> WellInputStatuses => Set<WellInputStatus>();
 
     public AppDbContext(DbContextOptions<AppDbContext> options)
         : base(options)
@@ -63,5 +65,10 @@ public class AppDbContext : DbContext
             .WithMany()
             .HasForeignKey(schedule => schedule.EtapaId)
             .OnDelete(DeleteBehavior.Cascade);
+
+        modelBuilder.Entity<WellConfiguration>()
+            .HasKey(configuration => configuration.Id);
+        modelBuilder.Entity<WellInputStatus>()
+            .HasKey(status => new { status.NodeAddress, status.InputChannel });
     }
 }

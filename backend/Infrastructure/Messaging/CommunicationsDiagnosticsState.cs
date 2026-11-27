@@ -116,6 +116,7 @@ public sealed class CommunicationsDiagnosticsState
                 "nodeConnection" => "Nodo Modbus",
                 "gatewayStatus" => "Gateway",
                 "commandResult" => "Orden de riego",
+                "wellRelayResult" => "Pozo",
                 _ => null
             };
             if (category is null)
@@ -123,13 +124,37 @@ public sealed class CommunicationsDiagnosticsState
                 return false;
             }
 
-            RecordEvent(category, $"Evento {type} (nodo {address})", payload);
+            var summary = type == "nodeTestResult"
+                ? GetNodeTestSummary(root, address)
+                : $"Evento {type} (nodo {address})";
+            RecordEvent(category, summary, payload);
             return true;
         }
         catch (JsonException)
         {
             return false;
         }
+    }
+
+    private static string GetNodeTestSummary(JsonElement root, string address)
+    {
+        var connected = root.TryGetProperty("connected", out var connectedElement) &&
+                        connectedElement.ValueKind == JsonValueKind.True;
+        if (!connected)
+        {
+            return $"Nodo {address} no responde a Modbus.";
+        }
+
+        if (!root.TryGetProperty("relayOutputsEnabled", out var enabledElement) ||
+            enabledElement.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+        {
+            return $"Nodo {address} responde; el firmware no informa el estado de las salidas de relé.";
+        }
+
+        var relayOutputsEnabled = enabledElement.ValueKind == JsonValueKind.True;
+        return relayOutputsEnabled
+            ? $"Nodo {address} responde; salidas de relé habilitadas en firmware."
+            : $"Nodo {address} responde, pero las salidas de relé están deshabilitadas en firmware.";
     }
 
     private void AddEvent(string category, string summary, string payload)

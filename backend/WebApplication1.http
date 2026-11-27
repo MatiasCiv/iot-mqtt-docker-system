@@ -13,3 +13,24 @@ Content-Type: application/json
 
 
 ###
+
+### Estado y configuración del llenado del pozo
+GET http://localhost:5000/pozo
+Accept: application/json
+
+### Configurar el llenado, inicialmente deshabilitado
+PUT http://localhost:5000/pozo
+Content-Type: application/json
+
+{
+  "enabled": false,
+  "nodeAddress": 1,
+  "inputChannel": 1,
+  "floatActiveLevel": "LOW",
+  "maxRunMinutes": 30,
+  "windowStart": "09:00",
+  "windowEnd": "16:00"
+}
+
+### Parada de emergencia lógica: deshabilita y envía OFF al Mega
+POST http://localhost:5000/pozo/stop

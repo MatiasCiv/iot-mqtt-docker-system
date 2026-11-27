@@ -83,6 +83,11 @@ No abras el Monitor Serie de Arduino IDE a la vez: solo un proceso puede usar
 el puerto. La pagina `/comunicaciones.html` muestra el estado y permite probar
 el gateway y los nodos sin accionar reles.
 
+En `/dispositivos.html`, cada sensor permite capturar valores ADC en suelo seco
+y húmedo para calibrar desde la app. El canal 1 del Nano usa D3; el firmware
+está configurado para el módulo confirmado en HIGH. Prueba los relés con los
+cultivos en MANUAL y sin válvulas/bombas conectadas.
+
 Para instrucciones de simulacion, configuracion de firmware y diagnósticos,
 consulta [backend/README.md](./backend/README.md) y
 [firmware/README.txt](./firmware/README.txt).

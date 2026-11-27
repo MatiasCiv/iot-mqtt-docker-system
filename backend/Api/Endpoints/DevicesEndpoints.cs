@@ -61,6 +61,27 @@ public static class DevicesEndpoints
             return result.Succeeded ? Results.Ok() : Results.BadRequest(new { error = result.Error });
         });
 
+        app.MapPost("/nodos/{nodeId:int}/sensores/{sensorId:int}/calibracion/{point}", async (
+            int nodeId,
+            int sensorId,
+            string point,
+            DeviceConfigurationService service) =>
+        {
+            var result = await service.CaptureSensorCalibrationAsync(nodeId, sensorId, point);
+            return result.Succeeded
+                ? Results.Ok(result.Value)
+                : Results.BadRequest(new { error = result.Error });
+        });
+
+        app.MapDelete("/nodos/{nodeId:int}/sensores/{sensorId:int}/calibracion", async (
+            int nodeId,
+            int sensorId,
+            DeviceConfigurationService service) =>
+        {
+            var result = await service.ClearSensorCalibrationAsync(nodeId, sensorId);
+            return result.Succeeded ? Results.Ok() : Results.BadRequest(new { error = result.Error });
+        });
+
         app.MapPost("/nodos/{nodeId:int}/reles", async (
             int nodeId,
             CreateChannelRequest request,

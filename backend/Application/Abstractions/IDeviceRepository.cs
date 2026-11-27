@@ -11,6 +11,7 @@ public interface IDeviceRepository
     Task<bool> RelayChannelExistsAsync(int nodeId, int channel, int? exceptRelayId = null);
     Task<SensorChannel?> GetSensorByIdAsync(int id);
     Task<SensorChannel?> GetSensorByDeviceIdAsync(string deviceId);
+    Task<Reading?> GetLatestRawReadingAsync(string deviceId);
     Task<RelayChannel?> GetRelayByIdAsync(int id);
     Task<bool> IsSensorAssignedAsync(string deviceId);
     Task<bool> IsRelayAssignedAsync(int relayId);

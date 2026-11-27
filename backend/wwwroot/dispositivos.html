@@ -11,6 +11,8 @@
         .panel { background: #1e293b; border-radius: 8px; margin: 12px auto; padding: 16px; max-width: 760px; }
         .node { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
         .channel-list { text-align: left; }
+        .sensor-card { border: 1px solid #475569; border-radius: 6px; margin: 10px 0; padding: 10px; }
+        .calibration-help, .relay-help { color: #cbd5e1; }
         .error { color: #fca5a5; min-height: 1.4em; }
     </style>
 </head>
@@ -79,14 +81,25 @@
                     <div class="node">
                         <div class="channel-list">
                             <h3>Sensores</h3>
+                            <p class="calibration-help">Pon el sensor en suelo seco y captura ese punto; repite en suelo húmedo. La app calculará la humedad usando ambos valores ADC, sin cambiar el firmware.</p>
                             ${node.sensors.length
-                                ? node.sensors.map(sensor => `<p>${escapeHtml(sensor.name)} — canal ${sensor.channel}
-                                    <button onclick="editarSensor(${node.id}, ${sensor.id})">Editar</button>
-                                    <button onclick="borrarSensor(${node.id}, ${sensor.id})">Eliminar</button></p>`).join("")
+                                ? node.sensors.map(sensor => `<article class="sensor-card">
+                                    <strong>${escapeHtml(sensor.name)} — canal ${sensor.channel}</strong>
+                                    <p id="sensor-reading-${sensor.id}">Esperando lectura del sensor…</p>
+                                    <p>Calibración seca: ${sensor.dryRaw ?? "sin capturar"} · húmeda: ${sensor.wetRaw ?? "sin capturar"} (ADC)</p>
+                                    <button onclick="capturarCalibracion(${node.id}, ${sensor.id}, 'dry')">Capturar suelo seco</button>
+                                    <button onclick="capturarCalibracion(${node.id}, ${sensor.id}, 'wet')">Capturar suelo húmedo</button>
+                                    <button onclick="borrarCalibracion(${node.id}, ${sensor.id})">Restablecer calibración</button>
+                                    <p>
+                                        <button onclick="editarSensor(${node.id}, ${sensor.id})">Editar</button>
+                                        <button onclick="borrarSensor(${node.id}, ${sensor.id})">Eliminar</button>
+                                    </p>
+                                </article>`).join("")
                                 : "<p>Sin sensores registrados.</p>"}
                         </div>
                         <div class="channel-list">
                             <h3>Relés</h3>
+                            <p class="relay-help">Canal 1 corresponde a D3 del Nano. Si usas el firmware de referencia sin modificar, ENABLE_RELAY_OUTPUTS=0 y D3 queda como entrada, por lo que no conmuta. Verifica el resultado de la prueba en Comunicaciones. No habilites salidas hasta confirmar la polaridad del módulo y probar sin cargas conectadas.</p>
                             ${node.relays.length
                                 ? node.relays.map(relay => `<p>${escapeHtml(relay.name)} — canal ${relay.channel}
                                     <button onclick="editarRele(${node.id}, ${relay.id})">Editar</button>
@@ -96,6 +109,64 @@
                     </div>
                     <div class="error" id="error-${node.id}"></div>`;
                 container.appendChild(section);
+                for (const sensor of node.sensors) {
+                    cargarUltimaLectura(sensor);
+                }
+            }
+        }
+
+        setInterval(() => {
+            for (const node of nodes) {
+                for (const sensor of node.sensors) {
+                    cargarUltimaLectura(sensor);
+                }
+            }
+        }, 5000);
+
+        async function cargarUltimaLectura(sensor) {
+            const element = document.getElementById(`sensor-reading-${sensor.id}`);
+            if (!element) return;
+            try {
+                const readings = await request(`/readings/${encodeURIComponent(sensor.deviceId)}`);
+                const latest = readings[0];
+                element.textContent = latest
+                    ? `Última lectura: ADC ${latest.humedadRaw ?? "no disponible"} · humedad ${Number(latest.humedad).toFixed(1)} %`
+                    : "Aún no hay lecturas. Comprueba el puente y espera el siguiente envío del Mega.";
+            } catch (error) {
+                element.textContent = `No se pudo consultar la última lectura: ${error.message}`;
+            }
+        }
+
+        async function capturarCalibracion(nodeId, sensorId, point) {
+            const error = document.getElementById(`error-${nodeId}`);
+            error.textContent = "";
+            try {
+                const sensor = await request(
+                    `/nodos/${nodeId}/sensores/${sensorId}/calibracion/${point}`,
+                    { method: "POST" });
+                const message = `Punto ${point === "dry" ? "seco" : "húmedo"} guardado: ADC ${point === "dry" ? sensor.dryRaw : sensor.wetRaw}.`;
+                await cargarNodos();
+                const updatedError = document.getElementById(`error-${nodeId}`);
+                updatedError.textContent = message;
+                updatedError.className = "calibration-help";
+            } catch (exception) {
+                error.textContent = exception.message;
+                error.className = "error";
+            }
+        }
+
+        async function borrarCalibracion(nodeId, sensorId) {
+            const error = document.getElementById(`error-${nodeId}`);
+            error.textContent = "";
+            try {
+                await request(`/nodos/${nodeId}/sensores/${sensorId}/calibracion`, { method: "DELETE" });
+                await cargarNodos();
+                const updatedError = document.getElementById(`error-${nodeId}`);
+                updatedError.textContent = "Calibración restablecida; se volverá a usar el porcentaje del firmware.";
+                updatedError.className = "calibration-help";
+            } catch (exception) {
+                error.textContent = exception.message;
+                error.className = "error";
             }
         }
 

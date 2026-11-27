@@ -22,6 +22,8 @@ La regla de dependencias prevista es `Api -> Application -> Domain`; `Infrastruc
 
 El Mega 2560 actúa como maestro Modbus RTU y se comunica por RS-485 con los Nano esclavos. El servicio Python se conecta al puerto USB serie del Mega y MQTT enlaza ese servicio con el backend. El backend gestiona las recetas, modos y decisiones de riego; los Nano no reciben horas ni ejecutan horarios.
 
+La página `/pozo.html` configura el llenado del depósito: nodo/entrada de la boya alta, nivel eléctrico que significa “lleno”, ventana diaria local y timeout máximo. El Nano informa la entrada digital 1 (D13) por el registro Modbus 37; el Mega controla el relé del pozo directamente desde D22, activo HIGH. El control automático viene deshabilitado. Solo se activa cuando se guarda explícitamente; ante datos de boya ausentes o antiguos, ordena apagar. El Mega también aplica localmente el timeout para detener el relé si se pierde backend/MQTT. Tras un timeout no reintenta hasta la siguiente ventana.
+
 El enlace USB serie entre el Mega y el servicio Python usa líneas JSON UTF-8 terminadas en `\n`, a 115200 baudios 8N1. El bus Modbus RTU entre Mega y Nano usa 9600 baudios 8N1. Ejemplos:
 
 ```json
@@ -113,9 +115,11 @@ Para comprobar el ciclo con ese simulador, configura `SERIAL_BAUDRATE=9600` porq
 
 ### Firmware Mega/Nano y diagnostico
 
-Los sketches definitivos están en `firmware/mega_gateway/mega_gateway.ino` y `firmware/nano_node/nano_node.ino`. El Mega conecta USB serie a 115200 y RS-485 a 9600. Cada Nano publica seis canales analogicos de humedad y administra diez canales de rele; el escaneo Modbus admite hasta 32 nodos activos. La salida de reles está deshabilitada por defecto hasta verificar la polaridad del modulo.
+Los sketches definitivos están en `firmware/mega_gateway/mega_gateway.ino` y `firmware/nano_node/nano_node.ino`. El Mega conecta USB serie a 115200 y RS-485 a 9600. Cada Nano publica seis canales analogicos de humedad y administra diez canales de rele; el escaneo Modbus admite hasta 32 nodos activos. El jumper del módulo del usuario está confirmado en HIGH; el firmware Nano habilita las salidas con `RELAY_ACTIVE_LOW=0`.
 
-La pantalla `http://localhost:5000/comunicaciones.html` muestra el estado del broker, el último puerto serie comunicado por `serial-service` y los eventos recientes. Su botón de prueba comprueba el gateway y los Nanos registrados sin cambiar estados de relés. El puente serie se ejecuta en el host que tiene conectado el Mega. Configura `SERIAL_PORT` (por ejemplo, `COM4` en Windows o `/dev/serial/by-id/...` en Linux) y `SERIAL_BAUDRATE=115200` antes de iniciarlo. La página es de diagnóstico; todavía no permite seleccionar ni abrir el puerto.
+La pantalla `http://localhost:5000/comunicaciones.html` muestra el estado del broker, el último puerto serie comunicado por `serial-service` y los eventos recientes. Su botón de prueba comprueba el gateway y los Nanos registrados sin cambiar estados de relés; el resultado también indica si el firmware permite accionar las salidas. Antes de probar órdenes de relé, configura los cultivos en MANUAL y desconecta válvulas/bombas; verifica la conmutación sin carga.
+
+En `/dispositivos.html` puedes calibrar cada sensor desde sus lecturas actuales: captura un punto con la sonda en suelo seco y otro con la sonda en suelo húmedo. La app guarda ambos valores ADC por sensor y convierte a 0–100 % las lecturas futuras; no requiere recompilar el firmware. Si todavía no hay lecturas recientes del ADC, espera a que llegue una y vuelve a capturar.
 
 ## Validación
 
